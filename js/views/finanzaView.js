@@ -1,5 +1,5 @@
 import * as clipboard from '../clipboard.js';
-import { todayLocalStr, parseLocalDate, esc, renderMarkdown } from '../helpers.js';
+import { todayLocalStr, parseLocalDate, esc, renderMarkdown, importeGasto, propioGasto, hijosGasto, montoGastoArbol } from '../helpers.js';
 
 export class FinanzaView {
   constructor(store, form, onTagClick) {
@@ -9,6 +9,16 @@ export class FinanzaView {
     this.container = document.getElementById('view-finanzas');
     this._delegateEvents();
     this.render();
+  }
+
+  // Hijos gasto directos de un ítem (los productos de un gasto compuesto).
+  _hijosGasto(id) {
+    return hijosGasto(this.store, id);
+  }
+
+  // Monto visible de un gasto: lista, detalle y totales usan esta misma cifra.
+  _monto(item) {
+    return montoGastoArbol(this.store, item);
   }
 
   render() {
@@ -129,7 +139,7 @@ export class FinanzaView {
         <div class="fz-row-body" data-id="${item.id}" style="cursor:pointer;flex:1;">
           <div class="fz-row-title">${prefix}${pagado ? '✅ ' : ''}${esc(item.title)}</div>
           <div class="fz-row-meta">
-            <span class="fz-row-amount">$${this.fmt(item.monto)}</span>
+            <span class="fz-row-amount">$${this.fmt(this._monto(item))}</span>
             <span class="fz-row-date">${item.fecha_inicio ? parseLocalDate(item.fecha_inicio).toLocaleDateString('es', { day: 'numeric', month: 'short' }) : '—'}</span>
             ${pagado ? '<span class="fz-badge pagado">Pagado</span>' : ''}
             ${tags}
@@ -175,9 +185,12 @@ export class FinanzaView {
         const item = this.store.getById(payBtn.dataset.id);
         if (!item) return;
         const children = this.store.getChildren(item.id).filter(c => c.type === 'gasto' && c.estado !== 'pagado');
-        const msg = children.length > 0
-          ? `¿Pagar ${esc(item.title)} - $${this.fmt(item.monto)} (${children.length} producto${children.length > 1 ? 's' : ''} incluido${children.length > 1 ? 's' : ''})?`
-          : `¿Pagar ${esc(item.title)} - $${this.fmt(item.monto)}?`;
+        const totalProductos = this._hijosGasto(item.id).length;
+        const detalleProductos = totalProductos === 0 ? ''
+          : children.length === totalProductos
+            ? ` (${totalProductos} producto${totalProductos > 1 ? 's' : ''})`
+            : ` (${children.length} de ${totalProductos} productos pendientes)`;
+        const msg = `¿Pagar ${item.title} - $${this.fmt(this._monto(item))}${detalleProductos}?`;
         if (confirm(msg)) {
           if (item.type === 'gasto') {
             item.estado = 'pagado';
@@ -271,9 +284,11 @@ export class FinanzaView {
       }
 
       if (id === 'fz-detail-rebuy') {
-        const clone = { ...item, id: crypto.randomUUID(), estado: 'pendiente', created: Date.now(), updated: Date.now() };
+        // La copia nace como gasto raíz: si era un producto, no debe duplicarse
+        // dentro del mismo padre.
+        const clone = { ...item, id: crypto.randomUUID(), parent_id: null, estado: 'pendiente', created: Date.now(), updated: Date.now() };
         this.store.add(clone);
-        const kids = this.store.getChildren(item.id).filter(c => c.type === 'gasto');
+        const kids = this._hijosGasto(item.id);
         for (const kid of kids) {
           const kidClone = { ...kid, id: crypto.randomUUID(), estado: 'pendiente', parent_id: clone.id, created: Date.now(), updated: Date.now() };
           this.store.add(kidClone);
@@ -300,7 +315,9 @@ export class FinanzaView {
     item.tags = tagsRaw.split(',').map(t => t.trim()).filter(Boolean);
 
     if (item.type === 'suscripcion' || item.type === 'gasto' || item.type === 'ahorro') {
-      item.monto = parseFloat(document.getElementById('fz-edit-monto')?.value) || 0;
+      // En un gasto calculado el input no existe: no se pisa el monto.
+      const montoInput = document.getElementById('fz-edit-monto');
+      if (montoInput) item.monto = parseFloat(montoInput.value) || 0;
     }
     if (item.type === 'suscripcion') {
       const selPri = document.querySelector('#detail-panel .priority-opt.selected');
@@ -318,13 +335,8 @@ export class FinanzaView {
       item.estado = document.getElementById('fz-edit-estado')?.value || 'pendiente';
       item.cantidad = parseInt(document.getElementById('fz-edit-cantidad')?.value) || 1;
       item.precio_unitario = parseFloat(document.getElementById('fz-edit-pu')?.value) || 0;
-      const kids = (this.store.getChildren(item.id) || []).filter(c => c.type === 'gasto');
-      if (kids.length > 0) {
-        const childrenTotal = kids.reduce((sum, k) => sum + (k.cantidad || 1) * (k.precio_unitario || 0), 0);
-        item.monto = childrenTotal + (item.cantidad || 1) * (item.precio_unitario || 0);
-      } else {
-        item.monto = (item.cantidad || 1) * (item.precio_unitario || 0) || item.monto;
-      }
+      // Con productos el monto es derivado; sin productos vale el capturado a mano.
+      item.monto = this._monto(item);
     }
     if (item.type === 'ahorro') {
       item.estado = document.getElementById('fz-edit-estado')?.value || 'activa';
@@ -380,21 +392,19 @@ export class FinanzaView {
         ${vencida ? `<div style="margin-top:12px;"><button class="btn btn-primary" id="fz-detail-pay" style="width:100%;">Pagar $${this.fmt(item.monto)}</button></div>` : ''}
       `;
     } else if (item.type === 'gasto') {
-      const kids = (this.store.getChildren(item.id) || []).filter(c => c.type === 'gasto');
+      const kids = this._hijosGasto(item.id);
       const isParent = kids.length > 0;
-      const ownAmount = (item.cantidad || 1) * (item.precio_unitario || 0);
-      const childrenTotal = kids.reduce((sum, k) => sum + (k.cantidad || 1) * (k.precio_unitario || 0), 0);
-      const displayMonto = isParent ? childrenTotal + ownAmount : (ownAmount || item.monto);
+      const displayMonto = this._monto(item);
       const childrenHtml = isParent ? `
         <div class="panel-field"><label>Productos</label>
         <table class="fz-prod-table">
           <thead><tr><th>Producto</th><th>Cant.</th><th>P.U.</th><th>Subtotal</th></tr></thead>
           <tbody>${kids.map(k => {
-            const subtotal = (k.cantidad || 1) * (k.precio_unitario || 0);
+            const subtotal = importeGasto(k);
             return `<tr>
               <td>${esc(k.title)}</td>
-              <td style="text-align:center;">${k.cantidad || 1}</td>
-              <td style="text-align:right;">$${this.fmt(k.precio_unitario || 0)}</td>
+              <td style="text-align:center;">${k.cantidad ?? 1}</td>
+              <td style="text-align:right;">${(k.precio_unitario || 0) > 0 ? '$' + this.fmt(k.precio_unitario) : '—'}</td>
               <td style="text-align:right;font-weight:600;">$${this.fmt(subtotal)}</td>
             </tr>`;
           }).join('')}</tbody>
@@ -433,15 +443,31 @@ export class FinanzaView {
   }
 
   renderDetailEdit(item) {
+    const productos = item.type === 'gasto' ? this._hijosGasto(item.id) : [];
+    const esCompuesto = productos.length > 0;
+    // Con productos o con precio unitario el monto es derivado: capturarlo a
+    // mano se descartaría al guardar, así que se muestra calculado.
+    const esCalculado = item.type === 'gasto' && (esCompuesto || propioGasto(item) > 0);
     let extraFields = '';
     if (item.type === 'suscripcion' || item.type === 'gasto' || item.type === 'ahorro') {
-      extraFields += `
+      if (esCalculado) {
+        const detalle = esCompuesto
+          ? `Suma de ${productos.length} producto${productos.length > 1 ? 's' : ''}; se actualiza al editar un producto.`
+          : `Resultado de ${item.cantidad || 1} × $${this.fmt(item.precio_unitario || 0)}.`;
+        extraFields += `
+        <div class="panel-field"><label>Monto (calculado)</label>
+          <div style="font-weight:600;font-size:18px;">$${this.fmt(this._monto(item))}</div>
+          <div style="font-size:12px;color:var(--text-secondary);">${detalle}</div>
+        </div>`;
+      } else {
+        extraFields += `
         <div class="panel-field"><label>Monto</label>
           <div style="display:flex;align-items:center;gap:4px;">
             <span style="font-size:16px;font-weight:600;color:var(--text-secondary);">$</span>
             <input id="fz-edit-monto" type="number" step="0.01" min="0" value="${item.monto || 0}" style="flex:1;">
           </div>
         </div>`;
+      }
     }
     if (item.type === 'suscripcion') {
       extraFields += `
@@ -468,8 +494,8 @@ export class FinanzaView {
         </div>`;
     }
     if (item.type === 'gasto') {
-      const kids = (this.store.getChildren(item.id) || []).filter(c => c.type === 'gasto');
-      const isParent = kids.length > 0;
+      const kids = productos;
+      const isParent = esCompuesto;
       extraFields += `
         <div class="panel-field"><label>Prioridad</label>
           <div class="priority-group">
@@ -493,11 +519,7 @@ export class FinanzaView {
           </div>
         </div>`;
       if (isParent) {
-        const childrenTotal = kids.reduce((sum, k) => sum + (k.cantidad || 1) * (k.precio_unitario || 0), 0);
-        const ownTotal = (item.cantidad || 1) * (item.precio_unitario || 0);
-        const grandTotal = childrenTotal + ownTotal;
-        extraFields += `<div class="panel-field"><label>Productos (${kids.length})</label><div style="font-size:12px;color:var(--text-secondary);">${kids.map(k => `${esc(k.title)} ($${this.fmt((k.cantidad || 1) * (k.precio_unitario || 0))})`).join(', ')}</div></div>
-        <div class="panel-field"><label>Total calculado</label><div style="font-weight:700;font-size:16px;">$${this.fmt(grandTotal)}</div></div>`;
+        extraFields += `<div class="panel-field"><label>Productos (${kids.length})</label><div style="font-size:12px;color:var(--text-secondary);">${kids.map(k => `${esc(k.title)} ($${this.fmt(importeGasto(k))})`).join(', ')}</div></div>`;
       }
     }
     if (item.type === 'ahorro') {

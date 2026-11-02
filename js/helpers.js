@@ -48,6 +48,42 @@ export function renderMarkdown(text) {
     .replace(/<p><\/p>/g, '');
 }
 
+export function redondear(n) {
+  return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+// Aporte propio de un gasto (sin hijos): cantidad × precio unitario.
+// No cae al monto guardado: un padre con productos no debe sumar su agregado viejo.
+export function propioGasto(item) {
+  if (!item) return 0;
+  return redondear((item.cantidad ?? 1) * (item.precio_unitario || 0));
+}
+
+// Importe de un gasto sin considerar hijos: cantidad × precio unitario.
+// Si no hay precio unitario capturado, se respeta el monto escrito a mano.
+export function importeGasto(item) {
+  if (!item) return 0;
+  const propio = propioGasto(item);
+  if (propio > 0) return propio;
+  return redondear(item.monto || 0);
+}
+
+// Productos (hijos directos tipo gasto) de un ítem. Única implementación.
+export function hijosGasto(store, parentId) {
+  if (!store || !parentId) return [];
+  return store.getChildren(parentId).filter(c => c.type === 'gasto');
+}
+
+// Monto de un gasto con productos anidados (gasto dentro de gasto).
+// Única implementación: la usan store, vistas, buscador y formulario.
+export function montoGastoArbol(store, item, vistos = new Set()) {
+  if (!item || vistos.has(item.id)) return 0;
+  vistos.add(item.id);
+  const hijos = hijosGasto(store, item.id);
+  if (hijos.length === 0) return importeGasto(item);
+  return redondear(propioGasto(item) + hijos.reduce((s, k) => s + montoGastoArbol(store, k, vistos), 0));
+}
+
 export const ITEM_TYPES = {
   TASK: 'task',
   NOTE: 'note',

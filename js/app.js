@@ -5,7 +5,7 @@ import { TaskView } from './views/taskView.js';
 import { NoteView } from './views/noteView.js';
 import { TimelineView } from './views/timelineView.js';
 import { FinanzaView } from './views/finanzaView.js';
-import { esc } from './helpers.js';
+import { esc, montoGastoArbol } from './helpers.js';
 import * as clipboard from './clipboard.js';
 import { initAuthUI } from './authUI.js';
 
@@ -188,13 +188,16 @@ function renderSearchResults(q) {
       <h3 style="font-size:13px;font-weight:600;color:var(--text-secondary);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:8px;">${typeLabels[type] || type} (${items.length})</h3>`;
     for (const item of items) {
       const preview = (item.content || '').replace(/[#*`\[\]]/g, '').trim().slice(0, 80);
+      const monto = item.type === 'gasto'
+        ? montoGastoArbol(store, item)
+        : (item.monto || 0);
       html += `<div class="search-result-item" data-item-id="${item.id}">
         <div style="flex:1;min-width:0;">
           <div style="font-weight:500;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(item.title)}</div>
           ${preview ? `<div style="font-size:12px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(preview)}</div>` : ''}
         </div>
         ${item.priority ? `<span class="tree-badge p-${item.priority}">${['Alta','Media','Baja'][item.priority-1]}</span>` : ''}
-        ${item.monto ? `<span style="font-size:13px;font-weight:600;flex-shrink:0;">$${Number(item.monto).toLocaleString('es-MX',{minimumFractionDigits:2})}</span>` : ''}
+        ${monto ? `<span style="font-size:13px;font-weight:600;flex-shrink:0;">$${Number(monto).toLocaleString('es-MX',{minimumFractionDigits:2})}</span>` : ''}
       </div>`;
     }
     html += `</div>`;

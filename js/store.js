@@ -1,4 +1,4 @@
-import { todayLocalStr, parseLocalDate, formatDateInput, ITEM_TYPES, PRIORITY_LABELS, TYPE_LABELS } from './helpers.js';
+import { todayLocalStr, parseLocalDate, formatDateInput, importeGasto, propioGasto, hijosGasto, montoGastoArbol } from './helpers.js';
 import { Persistence } from './persistence.js';
 import { SyncEngine } from './syncEngine.js';
 
@@ -167,6 +167,7 @@ export class Store {
   add(item) {
     this.items.push(item);
     this._dirtyIds.add(item.id);
+    this.recalcGastoParent(item.parent_id);
     this._pendingCount = this._dirtyIds.size + this._pendingDeletes.length;
     this.save();
     this._dispatchStatus();
@@ -177,6 +178,9 @@ export class Store {
     for (const item of items) {
       this.items.push(item);
       this._dirtyIds.add(item.id);
+    }
+    for (const parentId of new Set(items.map(i => i.parent_id).filter(Boolean))) {
+      this.recalcGastoParent(parentId);
     }
     this._pendingCount = this._dirtyIds.size + this._pendingDeletes.length;
     this.save();
@@ -190,6 +194,7 @@ export class Store {
     item.updated = Date.now();
     this.items[idx] = item;
     this._dirtyIds.add(item.id);
+    this.recalcGastoParent(item.parent_id);
     this._pendingCount = this._dirtyIds.size + this._pendingDeletes.length;
     this.save();
     this._dispatchStatus();
@@ -200,6 +205,7 @@ export class Store {
     if (itemId === newParentId) throw new Error('No puedes pegar en sí mismo');
     const item = this.getById(itemId);
     if (!item) throw new Error('Elemento no encontrado');
+    const oldParentId = item.parent_id;
     if (newParentId) {
       const descendants = this.getDescendantIds(itemId);
       if (descendants.includes(newParentId)) throw new Error('Crearía un ciclo');
@@ -212,6 +218,9 @@ export class Store {
     item.updated = Date.now();
     this.items[this.items.findIndex(i => i.id === itemId)] = item;
     this._dirtyIds.add(itemId);
+    // Solo un gasto que se va deja al padre viejo sin productos.
+    this.recalcGastoParent(oldParentId, { forzarDerivado: item.type === 'gasto' });
+    this.recalcGastoParent(newParentId);
     this._pendingCount = this._dirtyIds.size + this._pendingDeletes.length;
     this.save();
     this._dispatchStatus();
@@ -219,6 +228,8 @@ export class Store {
   }
 
   delete(id) {
+    const eliminado = this.getById(id);
+    const parentId = eliminado?.parent_id;
     const descIds = this.getDescendantIds(id);
     const allIds = [id, ...descIds];
     for (const did of allIds) {
@@ -226,6 +237,8 @@ export class Store {
       this._pendingDeletes.push({ id: did, _delete: true });
     }
     this.items = this.items.filter(i => !allIds.includes(i.id));
+    // Solo si el que se fue era producto el padre pierde su monto derivado.
+    this.recalcGastoParent(parentId, { forzarDerivado: eliminado?.type === 'gasto' });
     this._pendingCount = this._dirtyIds.size + this._pendingDeletes.length;
     this.save();
     this._dispatchStatus();
@@ -269,6 +282,14 @@ export class Store {
       this._dirtyIds.clear();
       this._pendingDeletes = [];
       this._pendingCount = 0;
+      // El monto de un padre es derivado: al mezclar cambios de otro
+      // dispositivo se recalcula en vez de confiar en el agregado recibido.
+      const padresGasto = new Set(
+        this.items.filter(i => i.type === 'gasto' && i.parent_id).map(i => i.parent_id)
+      );
+      for (const parentId of padresGasto) {
+        this.recalcGastoParent(parentId, { silencioso: true });
+      }
       this.save();
     } catch {
       // silent fail — offline
@@ -373,13 +394,54 @@ export class Store {
     return !!item.parent_id && this.getById(item.parent_id)?.type === 'gasto';
   }
 
+  _hijosGasto(parentId) {
+    return hijosGasto(this, parentId);
+  }
+
+  // Monto de un gasto contando productos anidados. Delegado al helper único.
+  _montoGasto(item) {
+    return montoGastoArbol(this, item);
+  }
+
+  // Mantiene el monto del padre alineado con sus productos.
+  // `forzarDerivado`: el padre perdió su último producto; su monto baja a lo
+  // propio (o 0) en vez de conservar el agregado anterior.
+  // `silencioso`: recalcula sin bumpear `updated` ni ensuciar para sync
+  // (se usa al mezclar cambios de otro dispositivo).
+  // `vistos` evita ciclos si el padre es a su vez producto de otro gasto.
+  recalcGastoParent(parentId, { forzarDerivado = false, silencioso = false, vistos = new Set() } = {}) {
+    if (!parentId || vistos.has(parentId)) return;
+    const padre = this.getById(parentId);
+    if (!padre || padre.type !== 'gasto') return;
+    vistos.add(parentId);
+    const hijos = this._hijosGasto(parentId);
+    // Un solo resolvedor: el mismo que usan los totales (profundidad completa).
+    const nuevo = hijos.length > 0
+      ? this._montoGasto(padre)
+      : (forzarDerivado ? propioGasto(padre) : importeGasto(padre));
+    if (Math.abs((padre.monto || 0) - nuevo) >= 0.005) {
+      padre.monto = nuevo;
+      // En modo silencioso solo se corrige la copia local: el monto es
+      // derivable en cada cliente y marcarlo dirty sin `updated` dejaría
+      // una escritura invisible (el upsert de finanza no tiene guardia).
+      if (!silencioso) {
+        padre.updated = Date.now();
+        this._dirtyIds.add(padre.id);
+        this._pendingCount = this._dirtyIds.size + this._pendingDeletes.length;
+      }
+    }
+    // Si el padre es producto de otro gasto, su abuelo también cambia.
+    if (padre.parent_id) this.recalcGastoParent(padre.parent_id, { silencioso, vistos });
+  }
+
   getTotalesMes() {
     const now = new Date();
     const monthStart = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
+    const monthEnd = formatDateInput(new Date(now.getFullYear(), now.getMonth() + 1, 0));
     const gastosMes = this.items.filter(i =>
-      i.type === 'gasto' && !this._isGastoChild(i) && i.fecha_inicio >= monthStart
+      i.type === 'gasto' && !this._isGastoChild(i) && i.fecha_inicio >= monthStart && i.fecha_inicio <= monthEnd
     );
-    const totalGastos = gastosMes.reduce((s, i) => s + (i.monto || 0), 0);
+    const totalGastos = gastosMes.reduce((s, i) => s + this._montoGasto(i), 0);
     const suscripciones = this.items.filter(i => i.type === 'suscripcion' && i.estado === 'activa');
     const totalSusc = suscripciones.reduce((s, i) => s + (i.monto || 0), 0);
     const ahorros = this.items.filter(i => i.type === 'ahorro');
@@ -392,7 +454,7 @@ export class Store {
     const gastosMesAnt = this.items.filter(i =>
       i.type === 'gasto' && !this._isGastoChild(i) && i.fecha_inicio >= mesAnt && i.fecha_inicio <= mesAntFin
     );
-    const totalAnt = gastosMesAnt.reduce((s, i) => s + (i.monto || 0), 0);
+    const totalAnt = gastosMesAnt.reduce((s, i) => s + this._montoGasto(i), 0);
     const diff = totalAnt > 0 ? Math.round((totalGastos - totalAnt) / totalAnt * 100) : 0;
 
     return { totalGastos, totalSusc, totalAhorrado, diff };
