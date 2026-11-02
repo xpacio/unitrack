@@ -5,7 +5,7 @@ import { TaskView } from './views/taskView.js';
 import { NoteView } from './views/noteView.js';
 import { TimelineView } from './views/timelineView.js';
 import { FinanzaView } from './views/finanzaView.js';
-import { esc, montoGastoArbol } from './helpers.js';
+import { esc, escAttr, montoGastoArbol } from './helpers.js';
 import * as clipboard from './clipboard.js';
 import { initAuthUI } from './authUI.js';
 
