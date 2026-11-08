@@ -245,6 +245,48 @@ export class Store {
     this.sync().catch(() => {});
   }
 
+  // Foto del estado justo antes de enviar: el `updated` de cada id sucio y
+  // los deletes que van en el payload. Sirve para distinguir al volver lo
+  // que cambió durante el vuelo de lo que ya quedó confirmado.
+  _takeSyncSnapshot() {
+    const dirtyUpdated = new Map();
+    for (const id of this._dirtyIds) {
+      const item = this.getById(id);
+      dirtyUpdated.set(id, item ? item.updated : null);
+    }
+    const deleteIds = this._pendingDeletes.map(d => d.id);
+    return { dirtyUpdated, deleteIds };
+  }
+
+  _mergeServerItem(serverItem) {
+    const idx = this.items.findIndex(i => i.id === serverItem.id);
+    if (idx !== -1) {
+      const local = this.items[idx];
+      // Si el local es más reciente (editado durante el vuelo) no lo pisamos.
+      if (local.updated > serverItem.updated) return;
+      this.items[idx] = serverItem;
+    } else if (!this._pendingDeletes.some(d => d.id === serverItem.id)) {
+      // Borrado local aún no confirmado: no lo reinsertamos.
+      this.items.push(serverItem);
+    }
+  }
+
+  // Solo se confirman los dirty que no cambiaron durante el vuelo (mismo
+  // `updated` que al enviar) o que ya no existen; los demás siguen sucios.
+  _clearDirtyFromSnapshot(snapshot) {
+    for (const [id, sentUpdated] of snapshot.dirtyUpdated) {
+      const item = this.getById(id);
+      if (!item || item.updated === sentUpdated) {
+        this._dirtyIds.delete(id);
+      }
+    }
+  }
+
+  _clearDeletesFromSnapshot(snapshot) {
+    const sent = new Set(snapshot.deleteIds);
+    this._pendingDeletes = this._pendingDeletes.filter(d => !sent.has(d.id));
+  }
+
   async sync() {
     if (this._syncing) {
       this._syncNeeded = true;
@@ -260,28 +302,30 @@ export class Store {
     this._dispatchStatus();
     let success = false;
     try {
+      const snapshot = this._takeSyncSnapshot();
       const payload = this._buildSyncPayload();
       const data = await this._syncEngine.sync(payload, this._lastSyncAt);
       if (!data) return;
       if (!data.changes) return;
       success = true;
 
+      // Confirmar lo que no cambió durante el vuelo antes del merge: así el
+      // merge (que pisa `updated` con la versión del servidor) no hace parecer
+      // "cambiado" lo que solo se mezcló. Los deletes se limpian después del
+      // merge para que el guard de re-inserción siga viéndolos vivos.
+      this._clearDirtyFromSnapshot(snapshot);
+
       for (const serverItem of data.changes) {
-        const idx = this.items.findIndex(i => i.id === serverItem.id);
-        if (idx !== -1) {
-          this.items[idx] = serverItem;
-        } else {
-          this.items.push(serverItem);
-        }
+        this._mergeServerItem(serverItem);
       }
+
+      this._clearDeletesFromSnapshot(snapshot);
 
       if (data.serverTime) {
         this._lastSyncAt = data.serverTime;
       }
 
-      this._dirtyIds.clear();
-      this._pendingDeletes = [];
-      this._pendingCount = 0;
+      this._pendingCount = this._dirtyIds.size + this._pendingDeletes.length;
       // El monto de un padre es derivado: al mezclar cambios de otro
       // dispositivo se recalcula en vez de confiar en el agregado recibido.
       const padresGasto = new Set(
