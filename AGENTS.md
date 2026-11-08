@@ -1,0 +1,31 @@
+# UniTrack — instrucciones para agentes
+
+Las convenciones globales de OpenCode aplican; este archivo agrega únicamente el contexto y las reglas específicas de UniTrack. No reemplaza las instrucciones globales.
+
+## Arquitectura verificada
+
+- Frontend JavaScript con módulos ES nativos, sin framework ni build step; CSS vanilla.
+- Backend PHP 8+ procedural. La aplicación usa `localStorage` como almacenamiento offline-first y se conecta a PostgreSQL por la API PHP.
+- `js/app.js`: bootstrap y navegación. `js/store.js`: CRUD, persistencia y sincronización. `js/views/` y `js/components/`: vistas y componentes.
+- `api/auth.php` y `api/sync.php`: endpoints de autenticación y sincronización. No deduzcas su comportamiento de seguridad ni el contrato completo de la API por sus nombres: verifica el código antes de documentarlo o modificarlo.
+
+## Datos y configuración
+
+- `migration.sql` modifica `items` para asociarla con `users` y crea `items_finanza`; no es el esquema inicial completo, pues presupone que `items` ya existe.
+- El esquema y las instrucciones de setup del `README.md` están desactualizados frente a la migración. Verifica el SQL y el código actuales antes de documentar setup o asumir el modelo.
+- `api/config.php` está excluido de Git; `api/config.example.php` es la plantilla. No expongas ni agregues credenciales reales al repositorio.
+- No trates el modelo de dominio como inmutable: confirma los cambios vigentes antes de modificar tablas, campos o su significado.
+
+## Convenciones de cambios
+
+- JavaScript: módulos nativos, indentación de 2 espacios y `camelCase`. No agregues framework, bundler ni build step sin decisión explícita. No renombres código existente por estilo.
+- PHP nuevo o refactorizado: `declare(strict_types=1)`, PDO con DSN `pgsql:` y consultas SQL parametrizadas. Conserva la arquitectura existente; no migres código ajeno al alcance solo por uniformidad.
+- Antes de cada commit, sincroniza las secciones pertinentes de este archivo con los cambios de arquitectura, flujos, datos, testing, seguridad o glosario, según las reglas globales.
+
+## Pruebas
+
+- No hay una suite ni comandos de prueba confirmados. Inspecciona el repositorio antes de elegir gates; no inventes comandos. Ejecuta las pruebas reales disponibles y reporta qué se verificó.
+
+## Delegación
+
+- Usa subagentes únicamente con **GPT-6 Luna** o **Big Pickle**. Si ninguno está disponible, detente y consulta al usuario; no sustituyas por otro modelo.
