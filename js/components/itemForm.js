@@ -22,6 +22,7 @@ export class ItemForm {
       if (e.target === this.modal) this.close();
     });
     this.saveBtn.addEventListener('click', () => this.submit());
+    this.bindBodyEvents();
   }
 
   open(data = null) {
@@ -171,26 +172,11 @@ export class ItemForm {
     const typeSel = this.body.querySelector('#f-type');
     typeSel.addEventListener('change', () => {
       this.currentType = typeSel.value;
-      const placeholder = { task: 'Tarea', note: 'Nota', event: 'Evento', suscripcion: 'Suscripción', gasto: 'Gasto', ahorro: 'Ahorro', carpeta: 'Carpeta' };
       this.updateVisibility(typeSel.value);
       this.updateEstadoOptions({ type: typeSel.value, estado: null });
     });
 
-    const tagInput = this.body.querySelector('#tag-input');
     const container = this.body.querySelector('#tags-container');
-
-    tagInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ',') {
-        e.preventDefault();
-        const val = tagInput.value.trim();
-        if (val && !this.tags.includes(val)) {
-          this.tags.push(val);
-          this.renderTags(container);
-        }
-        tagInput.value = '';
-      }
-    });
-
     container.addEventListener('click', (e) => {
       const btn = e.target.closest('.tag-remove');
       if (btn) {
@@ -206,6 +192,10 @@ export class ItemForm {
       });
     });
 
+    this.bindTagInput();
+  }
+
+  bindBodyEvents() {
     this.body.addEventListener('click', (e) => {
       if (e.target.id === 'f-prod-add') {
         const tbody = this.body.querySelector('#f-prod-table tbody');
@@ -231,14 +221,29 @@ export class ItemForm {
     });
   }
 
+  bindTagInput() {
+    const tagInput = this.body.querySelector('#tag-input');
+    if (!tagInput) return;
+    tagInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ',') {
+        e.preventDefault();
+        const val = tagInput.value.trim();
+        if (val && !this.tags.includes(val)) {
+          this.tags.push(val);
+          this.renderTags(this.body.querySelector('#tags-container'));
+        }
+        tagInput.value = '';
+      }
+    });
+  }
+
   renderTags(container) {
-    const input = container.querySelector('.tag-input');
     const tags = this.tags.map(t =>
       `<span class="tag">${esc(t)}<button class="tag-remove" data-tag="${esc(t)}">×</button></span>`
     ).join('');
     container.innerHTML = tags + `<input class="tag-input" id="tag-input" type="text" placeholder="Agregar tag..." autocomplete="off">`;
     container.querySelector('.tag-input').focus();
-    this.attachEvents();
+    this.bindTagInput();
   }
 
   updateVisibility(type) {

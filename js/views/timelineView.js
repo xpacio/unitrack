@@ -8,6 +8,7 @@ export class TimelineView {
     this.onTagClick = onTagClick;
     this.container = document.getElementById('view-timeline');
     this.interval = null;
+    this.bindContainerEvents();
     this.render();
     this.startClock();
   }
@@ -39,7 +40,9 @@ export class TimelineView {
         this.startClock();
       });
     }
+  }
 
+  bindContainerEvents() {
     this.container.addEventListener('click', (e) => {
       const editBtn = e.target.closest('[data-tl-action="edit"]');
       if (editBtn) {
