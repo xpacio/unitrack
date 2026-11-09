@@ -1,4 +1,4 @@
-import { Store } from './store.js';
+import { Store } from './store.js?v=5';
 import { Auth } from './auth.js';
 import { ItemForm } from './components/itemForm.js';
 import { QuickCapture } from './components/quickCapture.js';
@@ -21,9 +21,106 @@ let form = null;
 let quickCapture = null;
 let currentView = null;
 const views = {};
+const telemetryConsole = document.getElementById('telemetry-console');
+const telemetryTimers = new Map();
+let lastSyncStartedAttempt = -1;
+let lastSyncFinishedAttempt = -1;
+let lastAutoSyncOutcome = null;
+
+function refreshTelemetryLayout() {
+  if (!telemetryConsole) return;
+  document.documentElement.style.setProperty('--telemetry-height', `${telemetryConsole.offsetHeight}px`);
+}
+
+function updateTelemetryAges() {
+  if (!telemetryConsole) return;
+  const lines = Array.from(telemetryConsole.children);
+  lines.forEach((line, index) => {
+    const age = lines.length - index - 1;
+    line.dataset.age = String(Math.min(age, 2));
+    line.classList.toggle('is-new', age === 0);
+  });
+}
+
+function removeTelemetryLine(line) {
+  const timer = telemetryTimers.get(line);
+  if (timer) clearTimeout(timer);
+  telemetryTimers.delete(line);
+  line.remove();
+  updateTelemetryAges();
+  refreshTelemetryLayout();
+}
+
+function addTelemetryLine(message, allowDuplicate = false) {
+  if (!telemetryConsole || (!allowDuplicate && Array.from(telemetryConsole.children).some(line => line.textContent === message))) return;
+
+  while (telemetryConsole.children.length >= 3) {
+    removeTelemetryLine(telemetryConsole.firstElementChild);
+  }
+
+  const line = document.createElement('div');
+  line.className = 'telemetry-line';
+  line.textContent = message;
+  telemetryConsole.append(line);
+  updateTelemetryAges();
+  refreshTelemetryLayout();
+
+  telemetryTimers.set(line, setTimeout(() => removeTelemetryLine(line), 8000));
+}
+
+function shouldAnnounceSyncResult(status) {
+  if (status.syncAuto && status.syncResult === 'success' && status.pendingCount === 0) return false;
+  return status.syncResult === 'error' || status.syncRelevant || (status.syncResult === 'offline' && status.pendingCount > 0) || (status.syncInitial && status.syncResult !== 'success');
+}
+
+window.addEventListener('local-save-status-changed', (event) => {
+  const messages = {
+    saving: 'Guardando cambios…',
+    success: 'Cambios guardados en este dispositivo.',
+    error: 'Error al guardar en este dispositivo.',
+  };
+  const message = messages[event.detail?.state];
+  if (message) addTelemetryLine(message);
+});
+
+window.addEventListener('sync-status-changed', (event) => {
+  const status = event.detail;
+  updateBrandStatus(status);
+
+  if (status.syncing && status.syncAttempt !== lastSyncStartedAttempt) {
+    lastSyncStartedAttempt = status.syncAttempt;
+    if (status.syncRelevant && !status.syncAuto) addTelemetryLine('Sincronizando…');
+  }
+
+  if (!status.syncing && status.syncResult && status.syncAttempt !== lastSyncFinishedAttempt) {
+    lastSyncFinishedAttempt = status.syncAttempt;
+    const shouldAnnounce = shouldAnnounceSyncResult(status);
+    const autoSyncOutcome = `${status.syncResult}:${status.pendingCount > 0 ? 'pending' : 'clear'}`;
+    const isDuplicateAutoOutcome = status.syncAuto && lastAutoSyncOutcome === autoSyncOutcome;
+
+    if (status.syncAuto) {
+      lastAutoSyncOutcome = autoSyncOutcome;
+    }
+
+    if (shouldAnnounce && !isDuplicateAutoOutcome) {
+      const allowDuplicate = status.syncAuto;
+      if (status.syncResult === 'success' && status.pendingCount > 0) addTelemetryLine('Sincronización parcial; quedan cambios pendientes.', allowDuplicate);
+      else if (status.syncResult === 'success') addTelemetryLine('Cambios sincronizados.', allowDuplicate);
+      else if (status.syncResult === 'error') addTelemetryLine('Error al sincronizar; inténtalo de nuevo.', allowDuplicate);
+      else if (status.syncResult === 'offline' && status.pendingCount > 0) addTelemetryLine('Sin conexión; cambios pendientes.', allowDuplicate);
+      else if (status.syncResult === 'offline' && status.syncInitial) addTelemetryLine('Sin conexión; no se completó la sincronización inicial.', allowDuplicate);
+    }
+
+    if (shouldAnnounce && !status.syncAuto) lastAutoSyncOutcome = null;
+  }
+
+  if (!status.syncing && currentView) currentView.render();
+});
 
 async function initApp() {
+  addTelemetryLine('Preparando datos locales…');
   store = new Store({ noSeed: true, getCsrfToken: () => auth.getCsrfToken() });
+  addTelemetryLine('Espacio local listo.');
   clipboard.init(store);
   form = new ItemForm(store, onSave);
   quickCapture = new QuickCapture(store, onSave);
@@ -100,15 +197,8 @@ async function initApp() {
   });
 
   initDisplayMode();
-  window.addEventListener('sync-status-changed', (e) => {
-    updateBrandStatus(e.detail);
-    if (!e.detail.syncing && currentView) {
-      currentView.render();
-    }
-  });
   updateBrandStatus(store.getSyncStatus());
 
-  await store.sync();
   currentView.render();
 }
 
@@ -365,7 +455,7 @@ async function onAuthenticated() {
   if (!store) {
     await initApp();
   } else {
-    await store.sync();
+    await store.sync({ initial: true });
     currentView?.render();
   }
 }

@@ -32,10 +32,17 @@ export class Store {
     this._syncing = false;
     this._pendingCount = 0;
     this._lastSyncAt = 0;
+    this._syncAttempt = 0;
+    this._syncResult = null;
+    this._syncRelevant = false;
+    this._syncInitial = false;
+    this._syncAuto = false;
     this._online = navigator.onLine;
     this._dirtyIds = new Set();
     this._pendingDeletes = [];
     this._syncNeeded = false;
+    this._syncNeededAuto = false;
+    this._syncNeededInitial = false;
     this._persistence = new Persistence();
     this._syncEngine = new SyncEngine({
       getCsrfToken: options.getCsrfToken || (() => ''),
@@ -90,6 +97,11 @@ export class Store {
       syncing: this._syncing,
       pendingCount: this._pendingCount,
       online: this._online,
+      syncAttempt: this._syncAttempt,
+      syncResult: this._syncResult,
+      syncRelevant: this._syncRelevant,
+      syncAuto: this._syncAuto,
+      syncInitial: this._syncInitial,
     };
   }
 
@@ -97,8 +109,21 @@ export class Store {
     this.items = this._persistence.load();
   }
 
-  save() {
-    this._persistence.save(this.items);
+  save({ announce = true } = {}) {
+    if (announce) this._dispatchSaveStatus('saving');
+    try {
+      this._persistence.save(this.items);
+      if (announce) this._dispatchSaveStatus('success');
+    } catch (error) {
+      if (announce) this._dispatchSaveStatus('error');
+      throw error;
+    }
+  }
+
+  _dispatchSaveStatus(state) {
+    window.dispatchEvent(new CustomEvent('local-save-status-changed', {
+      detail: { state }
+    }));
   }
 
   clear() {
@@ -274,23 +299,27 @@ export class Store {
     this.sync().catch(() => {});
   }
 
-  // Foto del estado justo antes de enviar: el `updated` de cada id sucio y
-  // los deletes que van en el payload. Sirve para distinguir al volver lo
-  // que cambió durante el vuelo de lo que ya quedó confirmado.
+  // Foto del estado justo antes de enviar para conservar mutaciones locales
+  // que ocurran mientras el servidor procesa el payload.
   _takeSyncSnapshot() {
     const dirtyUpdated = new Map();
+    const itemState = new Map();
+    for (const item of this.items) {
+      itemState.set(item.id, JSON.stringify(item));
+    }
     for (const id of this._dirtyIds) {
       const item = this.getById(id);
-      dirtyUpdated.set(id, item ? item.updated : null);
+      dirtyUpdated.set(id, item ? { updated: item.updated, serialized: JSON.stringify(item) } : null);
     }
-    const deleteIds = this._pendingDeletes.map(d => d.id);
-    return { dirtyUpdated, deleteIds };
+    return { dirtyUpdated, itemState, deleteEntries: this._pendingDeletes.slice() };
   }
 
-  _mergeServerItem(serverItem) {
+  _mergeServerItem(serverItem, snapshot) {
     const idx = this.items.findIndex(i => i.id === serverItem.id);
     if (idx !== -1) {
       const local = this.items[idx];
+      const sentState = snapshot.itemState.get(local.id);
+      if (this._dirtyIds.has(local.id) && (sentState === undefined || JSON.stringify(local) !== sentState)) return;
       // Si el local es más reciente (editado durante el vuelo) no lo pisamos.
       if (local.updated > serverItem.updated) return;
       this.items[idx] = serverItem;
@@ -300,43 +329,65 @@ export class Store {
     }
   }
 
-  // Solo se confirman los dirty que no cambiaron durante el vuelo (mismo
-  // `updated` que al enviar) o que ya no existen; los demás siguen sucios.
+  // Solo se confirman los dirty que conservan su estado serializado al enviar
+  // o que ya no existen; los demás siguen sucios.
   _clearDirtyFromSnapshot(snapshot) {
-    for (const [id, sentUpdated] of snapshot.dirtyUpdated) {
+    for (const [id, sentState] of snapshot.dirtyUpdated) {
       const item = this.getById(id);
-      if (!item || item.updated === sentUpdated) {
+      if (!item || (sentState && item.updated === sentState.updated && JSON.stringify(item) === sentState.serialized)) {
         this._dirtyIds.delete(id);
       }
     }
   }
 
   _clearDeletesFromSnapshot(snapshot) {
-    const sent = new Set(snapshot.deleteIds);
-    this._pendingDeletes = this._pendingDeletes.filter(d => !sent.has(d.id));
+    const sent = new Set(snapshot.deleteEntries);
+    this._pendingDeletes = this._pendingDeletes.filter(d => !sent.has(d));
   }
 
-  async sync() {
+  async sync({ auto = false, initial = false } = {}) {
     if (this._syncing) {
       this._syncNeeded = true;
+      this._syncNeededAuto = auto;
+      this._syncNeededInitial = initial;
       return;
     }
-    await this._syncInternal();
+    await this._syncInternal(auto, initial);
   }
 
-  async _syncInternal() {
-    if (!navigator.onLine) return;
+  async _syncInternal(auto = false, initial = false) {
+    this._syncAttempt++;
+    this._syncAuto = auto;
+    this._syncInitial = initial;
+    this._syncResult = null;
+    if (!navigator.onLine) {
+      this._syncResult = 'offline';
+      this._syncRelevant = this._pendingCount > 0;
+      this._dispatchStatus();
+      return;
+    }
     this._syncing = true;
     this._syncNeeded = false;
+    this._syncNeededAuto = false;
+    this._syncNeededInitial = false;
+    const snapshot = this._takeSyncSnapshot();
+    const payload = this._buildSyncPayload();
+    this._syncRelevant = payload.length > 0 || this._pendingCount > 0;
     this._dispatchStatus();
     let success = false;
+    let mergeState = null;
     try {
-      const snapshot = this._takeSyncSnapshot();
-      const payload = this._buildSyncPayload();
       const data = await this._syncEngine.sync(payload, this._lastSyncAt);
-      if (!data) return;
-      if (!data.changes) return;
-      success = true;
+      if (!data || !Array.isArray(data.changes)) {
+        throw new Error('Respuesta de sincronización inválida');
+      }
+      this._syncRelevant = payload.length > 0 || data.changes.length > 0;
+      mergeState = {
+        items: JSON.parse(JSON.stringify(this.items)),
+        dirtyIds: new Set(this._dirtyIds),
+        pendingDeletes: this._pendingDeletes.slice(),
+        pendingCount: this._pendingCount,
+      };
 
       // Confirmar lo que no cambió durante el vuelo antes del merge: así el
       // merge (que pisa `updated` con la versión del servidor) no hace parecer
@@ -345,14 +396,10 @@ export class Store {
       this._clearDirtyFromSnapshot(snapshot);
 
       for (const serverItem of data.changes) {
-        this._mergeServerItem(serverItem);
+        this._mergeServerItem(serverItem, snapshot);
       }
 
       this._clearDeletesFromSnapshot(snapshot);
-
-      if (data.serverTime) {
-        this._lastSyncAt = data.serverTime;
-      }
 
       this._pendingCount = this._dirtyIds.size + this._pendingDeletes.length;
       // El monto de un padre es derivado: al mezclar cambios de otro
@@ -363,22 +410,39 @@ export class Store {
       for (const parentId of padresGasto) {
         this.recalcGastoParent(parentId, { silencioso: true });
       }
-      this.save();
+      this.save({ announce: this._syncRelevant });
+      if (data.serverTime) {
+        this._lastSyncAt = data.serverTime;
+      }
+      success = true;
+      this._syncResult = 'success';
     } catch {
-      // silent fail — offline
+      if (mergeState) {
+        this.items = mergeState.items;
+        this._dirtyIds = mergeState.dirtyIds;
+        this._pendingDeletes = mergeState.pendingDeletes;
+        this._pendingCount = mergeState.pendingCount;
+      }
+      this._syncResult = navigator.onLine ? 'error' : 'offline';
+      this._syncRelevant = this._syncRelevant || this._pendingCount > 0;
     } finally {
       this._syncing = false;
       this._dispatchStatus();
       if (success && this._syncNeeded) {
-        await this._syncInternal();
+        const nextAuto = this._syncNeededAuto;
+        const nextInitial = this._syncNeededInitial;
+        this._syncNeeded = false;
+        this._syncNeededAuto = false;
+        this._syncNeededInitial = false;
+        await this._syncInternal(nextAuto, nextInitial);
       }
     }
   }
 
   startAutoSync() {
     if (this._syncInterval) clearInterval(this._syncInterval);
-    this.sync();
-    this._syncInterval = setInterval(() => this.sync(), 30000);
+    this.sync({ initial: true });
+    this._syncInterval = setInterval(() => this.sync({ auto: true }), 30000);
   }
 
   destroy() {

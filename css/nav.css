@@ -1,3 +1,45 @@
+.telemetry-console {
+  --telemetry-line-height: 16px;
+  height: 0;
+  max-height: calc(6 * var(--telemetry-line-height) + 11px);
+  overflow: hidden;
+  padding: 0 16px;
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: var(--telemetry-line-height);
+  flex: 0 0 auto;
+}
+
+.telemetry-console:not(:empty) {
+  height: auto;
+  padding-top: 5px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--border);
+}
+
+.telemetry-line {
+  display: block;
+  max-height: calc(2 * var(--telemetry-line-height));
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.telemetry-line[data-age="1"] { transform: translateY(-1px); }
+.telemetry-line[data-age="2"] { transform: translateY(-2px); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .telemetry-line { transition: opacity 180ms ease, transform 180ms ease; }
+  .telemetry-line.is-new { animation: telemetry-enter 180ms ease-out; }
+
+  @keyframes telemetry-enter {
+    from { opacity: 0; transform: translateY(4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+}
+
 .nav-bar {
   display: flex;
   align-items: center;

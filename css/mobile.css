@@ -50,7 +50,7 @@ body.mode-mobile .view-container {
 }
 
 body.mode-mobile .detail-panel {
-  top: var(--nav-height);
+  top: calc(var(--nav-height) + var(--telemetry-height, 0px));
   left: 0;
   right: 0;
   bottom: calc(56px + env(safe-area-inset-bottom, 0px));
