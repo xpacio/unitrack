@@ -1,5 +1,5 @@
 import * as clipboard from '../clipboard.js';
-import { esc, renderMarkdown, getTypeIcon, getFolderIcon } from '../helpers.js';
+import { esc, escAttr, renderMarkdown, getTypeIcon, getFolderIcon } from '../helpers.js';
 import { TreeRenderer } from '../treeRenderer.js';
 
 export class NoteView {
@@ -252,7 +252,7 @@ export class NoteView {
 
   renderEdit(item) {
     return `
-      <div class="panel-field"><label>Título</label><input id="note-edit-title" type="text" value="${esc(item.title)}" style="width:100%;"></div>
+      <div class="panel-field"><label>Título</label><input id="note-edit-title" type="text" value="${escAttr(item.title)}" style="width:100%;"></div>
       <div class="panel-field"><label>Contenido (Markdown)</label>
         <button class="btn btn-secondary" id="note-edit-md-help" style="font-size:11px;padding:3px 8px;margin-bottom:4px;">? MD</button>
         <textarea id="note-edit-content" style="width:100%;min-height:200px;padding:8px;border:1px solid var(--border);border-radius:var(--radius-sm);font-family:var(--font-mono);font-size:13px;resize:vertical;">${esc(item.content || '')}</textarea>

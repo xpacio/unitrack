@@ -165,11 +165,40 @@ export class Store {
   }
 
   add(item) {
+    const previousPendingCount = this._pendingCount;
+    const dirtyBefore = new Map([[item.id, this._dirtyIds.has(item.id)]]);
+    const parentSnapshots = [];
+    const seenParents = new Set();
+    let parentId = item.parent_id;
+    while (parentId && !seenParents.has(parentId)) {
+      seenParents.add(parentId);
+      const parent = this.getById(parentId);
+      if (!parent || parent.type !== 'gasto') break;
+      parentSnapshots.push({ item: parent, monto: parent.monto, updated: parent.updated });
+      if (!dirtyBefore.has(parent.id)) dirtyBefore.set(parent.id, this._dirtyIds.has(parent.id));
+      parentId = parent.parent_id;
+    }
+
     this.items.push(item);
     this._dirtyIds.add(item.id);
     this.recalcGastoParent(item.parent_id);
     this._pendingCount = this._dirtyIds.size + this._pendingDeletes.length;
-    this.save();
+    try {
+      this.save();
+    } catch (error) {
+      const addedIndex = this.items.lastIndexOf(item);
+      if (addedIndex !== -1) this.items.splice(addedIndex, 1);
+      for (const snapshot of parentSnapshots) {
+        snapshot.item.monto = snapshot.monto;
+        snapshot.item.updated = snapshot.updated;
+      }
+      for (const [id, wasDirty] of dirtyBefore) {
+        if (wasDirty) this._dirtyIds.add(id);
+        else this._dirtyIds.delete(id);
+      }
+      this._pendingCount = previousPendingCount;
+      throw error;
+    }
     this._dispatchStatus();
     this.sync().catch(() => {});
   }

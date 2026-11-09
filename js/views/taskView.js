@@ -1,5 +1,5 @@
 import * as clipboard from '../clipboard.js';
-import { esc, renderMarkdown, PRIORITY_LABELS, getTypeIcon, getFolderIcon, todayLocalStr } from '../helpers.js';
+import { esc, escAttr, renderMarkdown, PRIORITY_LABELS, getTypeIcon, getFolderIcon, todayLocalStr } from '../helpers.js';
 import { TreeRenderer } from '../treeRenderer.js';
 
 export class TaskView {
@@ -367,7 +367,7 @@ export class TaskView {
 
   renderDetailEdit(item) {
     return `
-      <div class="panel-field"><label>Título</label><input id="task-edit-title" type="text" value="${esc(item.title)}"></div>
+      <div class="panel-field"><label>Título</label><input id="task-edit-title" type="text" value="${escAttr(item.title)}"></div>
       <div class="panel-field"><label>Prioridad</label>
         <div class="priority-group">
           <button class="priority-opt p-1 ${item.priority === 1 ? 'selected' : ''}" data-p="1">🔴 Alta</button>

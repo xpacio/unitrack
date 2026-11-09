@@ -1,5 +1,5 @@
 import * as clipboard from '../clipboard.js';
-import { todayLocalStr, parseLocalDate, esc, renderMarkdown, importeGasto, propioGasto, hijosGasto, montoGastoArbol } from '../helpers.js';
+import { todayLocalStr, parseLocalDate, esc, escAttr, renderMarkdown, importeGasto, propioGasto, hijosGasto, montoGastoArbol } from '../helpers.js';
 
 export class FinanzaView {
   constructor(store, form, onTagClick) {
@@ -546,7 +546,7 @@ export class FinanzaView {
     }
 
     return `
-      <div class="panel-field"><label>Título</label><input id="fz-edit-title" type="text" value="${esc(item.title)}"></div>
+      <div class="panel-field"><label>Título</label><input id="fz-edit-title" type="text" value="${escAttr(item.title)}"></div>
       ${extraFields}
       <div class="panel-field"><label>Tags</label><input id="fz-edit-tags" type="text" value="${(item.tags || []).join(', ')}" placeholder="tag1, tag2, ..."></div>
       <div class="panel-field"><label>Notas</label>

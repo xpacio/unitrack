@@ -1,6 +1,7 @@
 import { Store } from './store.js';
 import { Auth } from './auth.js';
 import { ItemForm } from './components/itemForm.js';
+import { QuickCapture } from './components/quickCapture.js';
 import { TaskView } from './views/taskView.js';
 import { NoteView } from './views/noteView.js';
 import { TimelineView } from './views/timelineView.js';
@@ -17,6 +18,7 @@ function onSave() {
 }
 
 let form = null;
+let quickCapture = null;
 let currentView = null;
 const views = {};
 
@@ -24,6 +26,7 @@ async function initApp() {
   store = new Store({ noSeed: true, getCsrfToken: () => auth.getCsrfToken() });
   clipboard.init(store);
   form = new ItemForm(store, onSave);
+  quickCapture = new QuickCapture(store, onSave);
 
   views.tasks = new TaskView(store, form, showTagResults);
   views.notes = new NoteView(store, form, showTagResults);

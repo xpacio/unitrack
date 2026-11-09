@@ -1,5 +1,5 @@
 import { createItem } from '../store.js';
-import { esc, TYPE_LABELS } from '../helpers.js';
+import { esc, escAttr, TYPE_LABELS } from '../helpers.js';
 
 export class ItemForm {
   constructor(store, onSave) {
@@ -65,7 +65,7 @@ export class ItemForm {
       </div>
       <div class="panel-field">
         <label>Título</label>
-        <input id="f-title" type="text" value="${esc(item.title)}" placeholder="Título..." autofocus>
+        <input id="f-title" type="text" value="${escAttr(item.title)}" placeholder="Título..." autofocus>
       </div>
       <div class="panel-field" id="f-monto-group">
         <label>Monto</label>

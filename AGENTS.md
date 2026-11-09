@@ -7,6 +7,7 @@ Las convenciones globales de OpenCode aplican; este archivo agrega únicamente e
 - Frontend JavaScript con módulos ES nativos, sin framework ni build step; CSS vanilla.
 - Backend PHP 8+ procedural. La aplicación usa `localStorage` como almacenamiento offline-first y se conecta a PostgreSQL por la API PHP.
 - `js/app.js`: bootstrap y navegación. `js/store.js`: CRUD, persistencia y sincronización. `js/views/` y `js/components/`: vistas y componentes.
+- `js/quickCaptureParser.js`: parser puro de texto para captura rápida; `js/components/quickCapture.js`: FAB móvil persistente fuera de `.view-container`, crea elementos mediante `createItem()` y `Store.add()`.
 - `api/auth.php` y `api/sync.php`: endpoints de autenticación y sincronización. No deduzcas su comportamiento de seguridad ni el contrato completo de la API por sus nombres: verifica el código antes de documentarlo o modificarlo.
 
 ## Datos y configuración

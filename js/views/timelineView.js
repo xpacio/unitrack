@@ -1,5 +1,5 @@
 import * as clipboard from '../clipboard.js';
-import { todayLocalStr, parseLocalDate, esc, renderMarkdown } from '../helpers.js';
+import { todayLocalStr, parseLocalDate, esc, escAttr, renderMarkdown } from '../helpers.js';
 
 export class TimelineView {
   constructor(store, form, onTagClick) {
@@ -174,7 +174,7 @@ export class TimelineView {
 
   renderEdit(item) {
     return `
-      <div class="panel-field"><label>Título</label><input id="tl-edit-title" type="text" value="${esc(item.title)}" style="width:100%;"></div>
+      <div class="panel-field"><label>Título</label><input id="tl-edit-title" type="text" value="${escAttr(item.title)}" style="width:100%;"></div>
       <div class="panel-field"><label>Prioridad</label>
         <div class="priority-group">
           <button class="priority-opt p-1 ${item.priority === 1 ? 'selected' : ''}" data-p="1">🔴 Alta</button>
