@@ -22,50 +22,129 @@ let quickCapture = null;
 let currentView = null;
 const views = {};
 const telemetryConsole = document.getElementById('telemetry-console');
-const telemetryTimers = new Map();
+const telemetryQueue = [];
+const telemetryLineStates = new Map();
+const TELEMETRY_PRESENT_INTERVAL = 1500;
+const TELEMETRY_IDLE_DELAY = 2000;
+const TELEMETRY_EXIT_DURATION = 500;
+let telemetryPresentationTimer = null;
+let lastTelemetryPresentedAt = null;
 let lastSyncStartedAttempt = -1;
 let lastSyncFinishedAttempt = -1;
-let lastAutoSyncOutcome = null;
+let lastTelemetryGroup = null;
+
+if (telemetryConsole) telemetryConsole.setAttribute('aria-relevant', 'additions text');
 
 function refreshTelemetryLayout() {
   if (!telemetryConsole) return;
   document.documentElement.style.setProperty('--telemetry-height', `${telemetryConsole.offsetHeight}px`);
 }
 
-function updateTelemetryAges() {
-  if (!telemetryConsole) return;
-  const lines = Array.from(telemetryConsole.children);
-  lines.forEach((line, index) => {
-    const age = lines.length - index - 1;
-    line.dataset.age = String(Math.min(age, 2));
-    line.classList.toggle('is-new', age === 0);
-  });
-}
-
 function removeTelemetryLine(line) {
-  const timer = telemetryTimers.get(line);
-  if (timer) clearTimeout(timer);
-  telemetryTimers.delete(line);
+  const state = telemetryLineStates.get(line);
+  if (!state) return;
+  clearTimeout(state.idleTimer);
+  clearTimeout(state.exitTimer);
+  clearTimeout(state.shiftTimer);
+  telemetryLineStates.delete(line);
+  if (state.entry.line === line) state.entry.line = null;
   line.remove();
-  updateTelemetryAges();
   refreshTelemetryLayout();
 }
 
-function addTelemetryLine(message, allowDuplicate = false) {
-  if (!telemetryConsole || (!allowDuplicate && Array.from(telemetryConsole.children).some(line => line.textContent === message))) return;
+function startTelemetryExit(line, state) {
+  if (state.exiting) return;
+  state.exiting = true;
+  clearTimeout(state.idleTimer);
+  clearTimeout(state.shiftTimer);
+  line.classList.remove('is-shifting');
+  line.classList.add('is-exiting');
+  state.exitTimer = setTimeout(() => removeTelemetryLine(line), TELEMETRY_EXIT_DURATION);
+}
 
-  while (telemetryConsole.children.length >= 3) {
-    removeTelemetryLine(telemetryConsole.firstElementChild);
+function resetTelemetryIdleTimer(line, state) {
+  clearTimeout(state.idleTimer);
+  if (state.exiting) return;
+  state.idleTimer = setTimeout(() => startTelemetryExit(line, state), TELEMETRY_IDLE_DELAY);
+}
+
+function shiftTelemetryLines(previousPositions) {
+  for (const [line, previousTop] of previousPositions) {
+    const state = telemetryLineStates.get(line);
+    if (!state || state.exiting) continue;
+
+    state.displacements++;
+    resetTelemetryIdleTimer(line, state);
+    if (state.displacements > 5) {
+      startTelemetryExit(line, state);
+      continue;
+    }
+
+    clearTimeout(state.shiftTimer);
+    line.style.setProperty('--telemetry-shift-distance', `${previousTop - line.getBoundingClientRect().top}px`);
+    line.classList.remove('is-shifting');
+    void line.offsetWidth;
+    line.classList.add('is-shifting');
+    state.shiftTimer = setTimeout(() => {
+      line.classList.remove('is-shifting');
+      line.style.removeProperty('--telemetry-shift-distance');
+    }, TELEMETRY_EXIT_DURATION);
   }
+}
 
+function renderTelemetryEntry(entry) {
+  return entry.count > 1 ? `${entry.message} ×${entry.count}` : entry.message;
+}
+
+function presentTelemetryEntry(entry) {
+  const previousPositions = Array.from(telemetryConsole.children, line => [line, line.getBoundingClientRect().top]);
   const line = document.createElement('div');
   line.className = 'telemetry-line';
-  line.textContent = message;
-  telemetryConsole.append(line);
-  updateTelemetryAges();
+  line.textContent = renderTelemetryEntry(entry);
+  entry.line = line;
+  const state = { entry, displacements: 0, idleTimer: null, exitTimer: null, shiftTimer: null, exiting: false };
+  telemetryLineStates.set(line, state);
+  telemetryConsole.prepend(line);
+  shiftTelemetryLines(previousPositions);
   refreshTelemetryLayout();
+  resetTelemetryIdleTimer(line, state);
+}
 
-  telemetryTimers.set(line, setTimeout(() => removeTelemetryLine(line), 8000));
+function presentNextTelemetryLine() {
+  if (!telemetryConsole || telemetryPresentationTimer !== null || telemetryQueue.length === 0) return;
+  const elapsed = lastTelemetryPresentedAt === null ? TELEMETRY_PRESENT_INTERVAL : Date.now() - lastTelemetryPresentedAt;
+  const delay = lastTelemetryPresentedAt === null ? 0 : Math.max(0, TELEMETRY_PRESENT_INTERVAL - elapsed);
+  telemetryPresentationTimer = setTimeout(() => {
+    telemetryPresentationTimer = null;
+    const entry = telemetryQueue.shift();
+    presentTelemetryEntry(entry);
+    lastTelemetryPresentedAt = Date.now();
+    presentNextTelemetryLine();
+  }, delay);
+}
+
+function addTelemetryLine(message, groupKey = null) {
+  if (!telemetryConsole) return;
+
+  if (groupKey && lastTelemetryGroup?.key === groupKey) {
+    const groupedEntry = lastTelemetryGroup.entry;
+    const isPending = telemetryQueue.includes(groupedEntry);
+    const isVisible = groupedEntry.line?.parentElement === telemetryConsole;
+    const groupedState = isVisible ? telemetryLineStates.get(groupedEntry.line) : null;
+    if (isPending || (isVisible && !groupedState?.exiting)) {
+      groupedEntry.count++;
+      if (isVisible) {
+        groupedEntry.line.textContent = renderTelemetryEntry(groupedEntry);
+        resetTelemetryIdleTimer(groupedEntry.line, groupedState);
+      }
+      return;
+    }
+  }
+
+  const entry = { message, groupKey, count: 1, line: null };
+  telemetryQueue.push(entry);
+  lastTelemetryGroup = groupKey ? { key: groupKey, entry } : null;
+  presentNextTelemetryLine();
 }
 
 function shouldAnnounceSyncResult(status) {
@@ -80,7 +159,7 @@ window.addEventListener('local-save-status-changed', (event) => {
     error: 'Error al guardar en este dispositivo.',
   };
   const message = messages[event.detail?.state];
-  if (message) addTelemetryLine(message);
+  if (message) addTelemetryLine(message, event.detail?.state === 'error' ? 'local-save-error' : null);
 });
 
 window.addEventListener('sync-status-changed', (event) => {
@@ -95,23 +174,13 @@ window.addEventListener('sync-status-changed', (event) => {
   if (!status.syncing && status.syncResult && status.syncAttempt !== lastSyncFinishedAttempt) {
     lastSyncFinishedAttempt = status.syncAttempt;
     const shouldAnnounce = shouldAnnounceSyncResult(status);
-    const autoSyncOutcome = `${status.syncResult}:${status.pendingCount > 0 ? 'pending' : 'clear'}`;
-    const isDuplicateAutoOutcome = status.syncAuto && lastAutoSyncOutcome === autoSyncOutcome;
-
-    if (status.syncAuto) {
-      lastAutoSyncOutcome = autoSyncOutcome;
+    if (shouldAnnounce) {
+      if (status.syncResult === 'success' && status.pendingCount > 0) addTelemetryLine('Sincronización parcial; quedan cambios pendientes.');
+      else if (status.syncResult === 'success') addTelemetryLine('Cambios sincronizados.');
+      else if (status.syncResult === 'error') addTelemetryLine('Error al sincronizar; inténtalo de nuevo.', 'sync-error');
+      else if (status.syncResult === 'offline' && status.pendingCount > 0) addTelemetryLine('Sin conexión; cambios pendientes.');
+      else if (status.syncResult === 'offline' && status.syncInitial) addTelemetryLine('Sin conexión; no se completó la sincronización inicial.');
     }
-
-    if (shouldAnnounce && !isDuplicateAutoOutcome) {
-      const allowDuplicate = status.syncAuto;
-      if (status.syncResult === 'success' && status.pendingCount > 0) addTelemetryLine('Sincronización parcial; quedan cambios pendientes.', allowDuplicate);
-      else if (status.syncResult === 'success') addTelemetryLine('Cambios sincronizados.', allowDuplicate);
-      else if (status.syncResult === 'error') addTelemetryLine('Error al sincronizar; inténtalo de nuevo.', allowDuplicate);
-      else if (status.syncResult === 'offline' && status.pendingCount > 0) addTelemetryLine('Sin conexión; cambios pendientes.', allowDuplicate);
-      else if (status.syncResult === 'offline' && status.syncInitial) addTelemetryLine('Sin conexión; no se completó la sincronización inicial.', allowDuplicate);
-    }
-
-    if (shouldAnnounce && !status.syncAuto) lastAutoSyncOutcome = null;
   }
 
   if (!status.syncing && currentView) currentView.render();
