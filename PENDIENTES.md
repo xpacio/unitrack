@@ -111,3 +111,4 @@ Este archivo conserva el análisis y las decisiones propuestas para no depender 
 - 2026-12-26: resuelto el punto 4: sección de inversiones dentro de Finanzas con alta, aportes, retiros, actualización de valor, historial, proyección y tasa diaria TWR; sync actualizado sin migración.
 - 2026-12-26: breadcrumb de ancestros en detalle de Finanzas (gastos/productos y demás ítems) y loader lineal bajo el nav en lugar de pantalla de cuatro pasos.
 - 2026-12-26: Timeline ordenado con fechas más recientes primero; clic en tarjeta corregido y tareas pueden cambiar de estado (finalizar) desde detalle y edición.
+- 2026-12-26: corregido el falso «Atrasado» en Timeline: el conteo ahora es por días calendario (`calcularEstadoTimeline` en `helpers.js`) y respeta estado de tarea (`Completada`, `En curso`, `Pausada`); una tarea pendiente solo es `Atrasada` si su `fecha_fin` venció. Tipo correcto para Suscripción y Gasto; gastos pagados y pagos vencidos con etiquetas propias.

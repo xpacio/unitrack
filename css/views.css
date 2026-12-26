@@ -114,6 +114,8 @@
 
 .tl-card-type.task { background: var(--primary-light); color: var(--primary); }
 .tl-card-type.event { background: var(--warning-light); color: var(--warning); }
+.tl-card-type.suscripcion { background: var(--primary-light); color: var(--primary); }
+.tl-card-type.gasto { background: var(--danger-light); color: var(--danger); }
 
 .tl-card-date {
   font-size: 11px;
@@ -154,6 +156,8 @@
 .tl-countdown.urgent { background: var(--priority-1-bg); color: var(--priority-1); }
 .tl-countdown.soon { background: var(--priority-2-bg); color: var(--priority-2); }
 .tl-countdown.later { background: var(--priority-3-bg); color: var(--priority-3); }
+.tl-countdown.done { background: var(--priority-3-bg); color: var(--priority-3); }
+.tl-countdown.neutral { background: var(--surface-hover); color: var(--text-muted); }
 
 .tl-card-actions {
   display: flex;
@@ -194,6 +198,8 @@
 
 .tl-type-badge.task { background: var(--primary-light); color: var(--primary); }
 .tl-type-badge.event { background: var(--warning-light); color: var(--warning); }
+.tl-type-badge.suscripcion { background: var(--primary-light); color: var(--primary); }
+.tl-type-badge.gasto { background: var(--danger-light); color: var(--danger); }
 
 .fz-wrapper { max-width: 640px; margin: 0 auto; }
 

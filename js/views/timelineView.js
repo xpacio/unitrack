@@ -1,5 +1,5 @@
 import * as clipboard from '../clipboard.js';
-import { todayLocalStr, parseLocalDate, esc, escAttr, renderMarkdown, renderTaskStateButtons } from '../helpers.js';
+import { todayLocalStr, parseLocalDate, esc, escAttr, renderMarkdown, renderTaskStateButtons, TYPE_LABELS, calcularEstadoTimeline } from '../helpers.js';
 
 export class TimelineView {
   constructor(store, form, onTagClick) {
@@ -82,7 +82,7 @@ export class TimelineView {
     const title = document.getElementById('panel-title');
     const actions = document.getElementById('panel-actions');
 
-    title.textContent = item.type === 'task' ? 'Tarea' : 'Evento';
+    title.textContent = TYPE_LABELS[item.type] || item.type;
 
     if (startEdit) {
       body.innerHTML = this.renderEdit(item);
@@ -167,9 +167,9 @@ export class TimelineView {
 
   renderView(item) {
     const priorityLabel = { 1: 'Alta', 2: 'Media', 3: 'Baja' };
-    const typeLabel = item.type === 'task' ? 'Tarea' : 'Evento';
-    const countdown = this.getCountdown(item.fecha_inicio);
-    const countdownClass = countdown.urgent ? 'urgent' : countdown.soon ? 'soon' : 'later';
+    const typeLabel = TYPE_LABELS[item.type] || item.type;
+    const countdown = this.getCountdown(item);
+    const countdownClass = countdown.tone || 'neutral';
 
     const tags = item.tags?.length
       ? item.tags.map(t => `<span class="tag tag-clickable" data-tag="${esc(t)}">${esc(t)}</span>`).join('')
@@ -302,9 +302,9 @@ export class TimelineView {
   }
 
   renderCard(item) {
-    const countdown = this.getCountdown(item.fecha_inicio);
-    const countdownClass = countdown.urgent ? 'urgent' : countdown.soon ? 'soon' : 'later';
-    const typeLabel = item.type === 'task' ? 'Tarea' : 'Evento';
+    const countdown = this.getCountdown(item);
+    const countdownClass = countdown.tone || 'neutral';
+    const typeLabel = TYPE_LABELS[item.type] || item.type;
     const isPast = parseLocalDate(item.fecha_inicio) < new Date(new Date().toDateString());
     const tags = item.tags?.length
       ? item.tags.map(t => `<span class="tag tag-clickable" data-tag="${esc(t)}" style="font-size:9px;padding:1px 4px;">${esc(t)}</span>`).join('')
@@ -333,20 +333,8 @@ export class TimelineView {
     `;
   }
 
-  getCountdown(dateStr) {
-    const now = new Date();
-    const target = parseLocalDate(dateStr);
-    const diff = target.getTime() - now.getTime();
-    const days = Math.ceil(diff / (1000 * 60 * 60 * 24));
-
-    if (days < 0) return { text: 'Atrasado', urgent: true, soon: false };
-    if (days === 0) return { text: 'Hoy', urgent: true, soon: false };
-    if (days === 1) return { text: 'Mañana', urgent: true, soon: false };
-    if (days <= 3) return { text: `En ${days} días`, urgent: false, soon: true };
-    if (days <= 7) return { text: `En ${days} días`, urgent: false, soon: true };
-    if (days <= 30) return { text: `En ${days} días`, urgent: false, soon: false };
-    const months = Math.floor(days / 30);
-    return { text: `En ${months} mes${months > 1 ? 'es' : ''}`, urgent: false, soon: false };
+  getCountdown(item) {
+    return calcularEstadoTimeline(item);
   }
 
   formatDate(date) {
