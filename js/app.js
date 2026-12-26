@@ -251,23 +251,32 @@ async function initApp() {
 
   document.getElementById('btn-search')?.addEventListener('click', showGlobalSearch);
 
-  document.getElementById('search-back-btn')?.addEventListener('click', () => {
-    document.getElementById('view-search').classList.add('hidden');
-    document.getElementById(`view-${_lastViewBeforeSearch}`).classList.remove('hidden');
-    document.querySelector(`.nav-btn[data-view="${_lastViewBeforeSearch}"]`)?.classList.add('active');
-    document.querySelector(`.bottom-nav-btn[data-view="${_lastViewBeforeSearch}"]`)?.classList.add('active');
-    currentView = views[_lastViewBeforeSearch];
-    currentView.render();
-  });
+  document.getElementById('search-back-btn')?.addEventListener('click', closeGlobalSearch);
 
-  let searchTimeout = null;
   document.getElementById('global-search-input')?.addEventListener('input', (e) => {
     clearTimeout(searchTimeout);
     searchTimeout = setTimeout(() => {
       const q = e.target.value.trim();
-      if (!q) { document.getElementById('search-results').innerHTML = ''; return; }
+      if (!searchState.active) return;
+      const viewSearch = document.getElementById('view-search');
+      if (!viewSearch || viewSearch.classList.contains('hidden')) return;
+      searchState.query = q;
+      searchState.scrollTop = 0;
+      viewSearch.scrollTop = 0;
+      if (!q) {
+        searchState.viewedIds.clear();
+        document.getElementById('search-results').innerHTML = '';
+        return;
+      }
       renderSearchResults(q);
     }, 200);
+  });
+
+  const searchContainer = document.getElementById('view-search');
+  searchContainer?.addEventListener('scroll', () => {
+    if (searchState.active && !searchContainer.classList.contains('hidden')) {
+      searchState.scrollTop = searchContainer.scrollTop;
+    }
   });
 
   document.getElementById('panel-close').addEventListener('click', () => {
@@ -314,6 +323,7 @@ function showApp() {
 }
 
 function showAuth() {
+  clearSearchSession();
   document.getElementById('app').classList.add('hidden');
   document.getElementById('view-auth').classList.remove('hidden');
   document.getElementById('view-reset-pw').classList.add('hidden');
@@ -344,23 +354,72 @@ function switchView(view) {
   currentView.render();
 }
 
-let _lastViewBeforeSearch = 'tasks';
+const searchState = {
+  active: false,
+  query: '',
+  lastView: 'tasks',
+  viewedIds: new Set(),
+  scrollTop: 0,
+};
+let searchTimeout = null;
+
+function clearSearchSession() {
+  clearTimeout(searchTimeout);
+  searchTimeout = null;
+  searchState.active = false;
+  searchState.query = '';
+  searchState.viewedIds.clear();
+  searchState.scrollTop = 0;
+  const input = document.getElementById('global-search-input');
+  const results = document.getElementById('search-results');
+  const container = document.getElementById('view-search');
+  if (input) input.value = '';
+  if (results) results.innerHTML = '';
+  if (container) container.scrollTop = 0;
+}
 
 function showGlobalSearch() {
   const container = document.getElementById('view-search');
   const input = document.getElementById('global-search-input');
+  if (!container || !input) return;
+  clearTimeout(searchTimeout);
+  searchTimeout = null;
 
-  _lastViewBeforeSearch = getActiveView();
   document.querySelectorAll('.view-container').forEach(c => c.classList.add('hidden'));
   container.classList.remove('hidden');
   document.getElementById('detail-panel').classList.remove('open');
 
+  if (searchState.active) {
+    if (input.value !== searchState.query) input.value = searchState.query;
+    if (searchState.query) renderSearchResults(searchState.query);
+    else document.getElementById('search-results').innerHTML = '';
+    const restoreScroll = () => { container.scrollTop = searchState.scrollTop; };
+    restoreScroll();
+    requestAnimationFrame(restoreScroll);
+    return;
+  }
+
+  searchState.active = true;
+  searchState.query = '';
+  searchState.lastView = getActiveView();
+  searchState.viewedIds.clear();
+  searchState.scrollTop = 0;
+
   input.value = '';
   document.getElementById('search-results').innerHTML = '';
+  container.scrollTop = 0;
   setTimeout(() => input.focus(), 100);
 }
 
+function closeGlobalSearch() {
+  if (!searchState.active) return;
+  const view = searchState.lastView || 'tasks';
+  clearSearchSession();
+  switchView(view);
+}
+
 function renderSearchResults(q) {
+  searchState.query = q;
   const results = store.search(q);
   if (!results.length) {
     document.getElementById('search-results').innerHTML = '<p style="color:var(--text-muted);text-align:center;padding:40px;">Sin resultados</p>';
@@ -390,9 +449,12 @@ function renderSearchResults(q) {
       const monto = item.type === 'gasto'
         ? montoGastoArbol(store, item)
         : (item.monto || 0);
+      const viewedMark = searchState.viewedIds.has(item.id)
+        ? '<span class="search-viewed-mark" title="Ya abierto" aria-label="Visto" style="color:var(--primary);font-weight:700;">*</span> '
+        : '';
       html += `<div class="search-result-item" data-item-id="${item.id}">
         <div style="flex:1;min-width:0;">
-          <div style="font-weight:500;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(item.title)}</div>
+          <div style="font-weight:500;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${viewedMark}${esc(item.title)}</div>
           ${preview ? `<div style="font-size:12px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(preview)}</div>` : ''}
         </div>
         ${item.priority ? `<span class="tree-badge p-${item.priority}">${['Alta','Media','Baja'][item.priority-1]}</span>` : ''}
@@ -408,6 +470,14 @@ function renderSearchResults(q) {
       const id = el.dataset.itemId;
       const item = store.getById(id);
       if (!item) return;
+      clearTimeout(searchTimeout);
+      searchTimeout = null;
+
+      const container = document.getElementById('view-search');
+      searchState.active = true;
+      searchState.query = q;
+      searchState.viewedIds.add(item.id);
+      searchState.scrollTop = container?.scrollTop || 0;
 
       const viewMap = {
         task: 'tasks', note: 'notes', event: 'timeline',
@@ -415,7 +485,7 @@ function renderSearchResults(q) {
       };
       const view = viewMap[item.type] || 'tasks';
 
-      document.getElementById('view-search').classList.add('hidden');
+      container?.classList.add('hidden');
       switchView(view);
 
       const viewObj = views[view];
