@@ -1,5 +1,5 @@
 import * as clipboard from '../clipboard.js';
-import { todayLocalStr, parseLocalDate, esc, escAttr, renderMarkdown, importeGasto, propioGasto, hijosGasto, montoGastoArbol, esGastoPagado } from '../helpers.js';
+import { todayLocalStr, parseLocalDate, esc, escAttr, renderMarkdown, importeGasto, propioGasto, hijosGasto, montoGastoArbol, esGastoPagado, getTaskStateIcon } from '../helpers.js';
 
 export class FinanzaView {
   constructor(store, form, onTagClick) {
@@ -134,10 +134,11 @@ export class FinanzaView {
       : '';
     const prefix = indent ? `<span style="color:var(--text-muted);margin-right:6px;">↳</span>` : '';
     const marginLeft = indent ? 'margin-left:24px;' : '';
+    const paidIcon = pagado ? `<span class="fz-paid-icon" title="Pagado">${getTaskStateIcon('pagado')}</span>` : '';
     return `
       <div class="fz-row ${pagado ? 'pagado' : ''}" data-id="${item.id}" style="${marginLeft}">
         <div class="fz-row-body" data-id="${item.id}" style="cursor:pointer;flex:1;">
-          <div class="fz-row-title">${prefix}${pagado ? '✅ ' : ''}${esc(item.title)}</div>
+          <div class="fz-row-title">${prefix}${paidIcon}${esc(item.title)}</div>
           <div class="fz-row-meta">
             <span class="fz-row-amount">$${this.fmt(this._monto(item))}</span>
             <span class="fz-row-date">${item.fecha_inicio ? parseLocalDate(item.fecha_inicio).toLocaleDateString('es', { day: 'numeric', month: 'short' }) : '—'}</span>
@@ -282,11 +283,11 @@ export class FinanzaView {
       if (id === 'fz-detail-rebuy') {
         // La copia nace como gasto raíz: si era un producto, no debe duplicarse
         // dentro del mismo padre.
-        const clone = { ...item, id: crypto.randomUUID(), parent_id: null, estado: 'pendiente', created: Date.now(), updated: Date.now() };
+        const clone = { ...item, id: crypto.randomUUID(), parent_id: null, estado: 'pendiente', fecha_fin: '', created: Date.now(), updated: Date.now() };
         this.store.add(clone);
         const kids = this._hijosGasto(item.id);
         for (const kid of kids) {
-          const kidClone = { ...kid, id: crypto.randomUUID(), estado: 'pendiente', parent_id: clone.id, created: Date.now(), updated: Date.now() };
+          const kidClone = { ...kid, id: crypto.randomUUID(), estado: 'pendiente', fecha_fin: '', parent_id: clone.id, created: Date.now(), updated: Date.now() };
           this.store.add(kidClone);
         }
         panel.classList.remove('open');
@@ -297,6 +298,19 @@ export class FinanzaView {
       if (id === 'fz-edit-md-help') {
         document.getElementById('modal-md').classList.add('open');
         return;
+      }
+    });
+
+    panel.addEventListener('change', (e) => {
+      if (e.target.id !== 'fz-edit-estado') return;
+      if (this._currentDetailItem?.type !== 'gasto') return;
+      const wrap = document.getElementById('fz-edit-ff-wrap');
+      if (!wrap) return;
+      const pagado = e.target.value === 'pagado';
+      wrap.style.display = pagado ? 'none' : '';
+      if (pagado) {
+        const ff = document.getElementById('fz-edit-ff');
+        if (ff) ff.value = '';
       }
     });
   }
@@ -328,8 +342,8 @@ export class FinanzaView {
       const selPri = document.querySelector('#detail-panel .priority-opt.selected');
       item.priority = parseInt(selPri?.dataset.p || '2');
       item.fecha_inicio = document.getElementById('fz-edit-fi')?.value || '';
-      item.fecha_fin = document.getElementById('fz-edit-ff')?.value || '';
       item.estado = document.getElementById('fz-edit-estado')?.value || 'pendiente';
+      item.fecha_fin = item.estado === 'pagado' ? '' : (document.getElementById('fz-edit-ff')?.value || '');
       item.cantidad = parseFloat(document.getElementById('fz-edit-cantidad')?.value) || 1;
       item.precio_unitario = parseFloat(document.getElementById('fz-edit-pu')?.value) || 0;
       // Con productos el monto es derivado; sin productos vale el capturado a mano.
@@ -409,8 +423,8 @@ export class FinanzaView {
         </table></div>` : '';
       extra = `
         <div class="panel-field"><label>Monto</label><div style="font-weight:600;font-size:18px;">$${this.fmt(displayMonto)}</div></div>
-        <div class="panel-field"><label>Fecha</label><div class="panel-value-date">${item.fecha_inicio ? parseLocalDate(item.fecha_inicio).toLocaleDateString('es', { day: 'numeric', month: 'long', year: 'numeric' }) : '—'}</div></div>
-        ${item.fecha_fin ? `<div class="panel-field"><label>Fecha fin</label><div class="panel-value-date">${parseLocalDate(item.fecha_fin).toLocaleDateString('es', { day: 'numeric', month: 'long', year: 'numeric' })}</div></div>` : ''}
+        <div class="panel-field"><label>Fecha inicio</label><div class="panel-value-date">${item.fecha_inicio ? parseLocalDate(item.fecha_inicio).toLocaleDateString('es', { day: 'numeric', month: 'long', year: 'numeric' }) : '—'}</div></div>
+        ${!pagado && item.fecha_fin ? `<div class="panel-field"><label>Fecha límite de pago</label><div class="panel-value-date">${parseLocalDate(item.fecha_fin).toLocaleDateString('es', { day: 'numeric', month: 'long', year: 'numeric' })}</div></div>` : ''}
         <div class="panel-field"><label>Estado</label><div style="font-weight:600;color:${pagado ? 'var(--success)' : 'var(--text-secondary)'};">${pagado ? 'Pagado' : 'Pendiente'}</div></div>
         ${childrenHtml}
         ${pagado ? `<div style="margin-top:12px;"><button class="btn btn-primary" id="fz-detail-rebuy" style="width:100%;">Recomprar $${this.fmt(displayMonto)}</button></div>` : ''}
@@ -502,7 +516,18 @@ export class FinanzaView {
             <button class="priority-opt p-3 ${item.priority === 3 ? 'selected' : ''}" data-p="3">🟢 Baja</button>
           </div>
         </div>
-        <div class="panel-field"><label>Fechas</label><div style="display:flex;gap:8px;"><input id="fz-edit-fi" type="date" value="${item.fecha_inicio || ''}" style="flex:1;" placeholder="Inicio"><input id="fz-edit-ff" type="date" value="${item.fecha_fin || ''}" style="flex:1;" placeholder="Fin"></div></div>
+        <div class="panel-field"><label>Fechas</label>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <div style="flex:1;min-width:120px;">
+              <label style="font-size:11px;color:var(--text-secondary);">Fecha inicio</label>
+              <input id="fz-edit-fi" type="date" value="${item.fecha_inicio || ''}">
+            </div>
+            <div id="fz-edit-ff-wrap" style="flex:1;min-width:120px;${item.estado === 'pagado' ? 'display:none;' : ''}">
+              <label style="font-size:11px;color:var(--text-secondary);">Fecha límite de pago</label>
+              <input id="fz-edit-ff" type="date" value="${item.estado === 'pagado' ? '' : (item.fecha_fin || '')}">
+            </div>
+          </div>
+        </div>
         <div class="panel-field"><label>Estado</label>
           <select id="fz-edit-estado">
             <option value="pendiente" ${item.estado === 'pendiente' || !item.estado ? 'selected' : ''}>Pendiente</option>

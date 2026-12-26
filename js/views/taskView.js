@@ -51,7 +51,6 @@ export class TaskView {
     const _hasEstado = !_noEstado.includes(item.type);
     const estadoIcon = getTaskStateIcon(item.estado);
     const estadoTitle = getTaskStateLabel(item.estado);
-    const priorityLabel = { 1: 'Alta', 2: 'Media', 3: 'Baja' };
     const dateStr = item.fecha_inicio
       ? new Date(item.fecha_inicio).toLocaleDateString('es', { month: 'short', day: 'numeric' })
       : '';
@@ -66,9 +65,8 @@ export class TaskView {
     return `
       <div class="tree-row ${isTerminal ? 'completed' : ''}" data-id="${item.id}" style="--tree-depth:${depth}">
         <div class="tree-row-body" data-id="${item.id}">
-          <span class="tree-type-icon">${getTypeIcon(item.type)}</span>
+          <span class="tree-type-icon${item.priority ? ` p-${item.priority}` : ''}">${getTypeIcon(item.type)}</span>
           <span class="tree-title">${esc(item.title)}</span>
-          ${item.priority ? `<span class="tree-badge p-${item.priority}">${priorityLabel[item.priority]}</span>` : ''}
           ${tags}
           ${dateStr ? `<span class="tree-date">${dateStr}</span>` : ''}
         </div>
@@ -106,7 +104,7 @@ export class TaskView {
               suscripcion: { activa: 'pausada', pausada: 'cancelada', cancelada: 'activa' },
               ahorro: { activa: 'completada', completada: 'activa' },
             };
-            const _managesFf = ['gasto', 'suscripcion', 'ahorro'];
+            const _managesFf = ['suscripcion', 'ahorro'];
             const _terminal = ['completada', 'pagado', 'cancelada'];
             const ciclo = _ciclos[item.type];
             if (ciclo) {
@@ -187,9 +185,8 @@ export class TaskView {
           <div class="detail-children">
             ${children.map(c => {
               return `<div class="detail-child">
-                <span class="tree-type-icon">${getTypeIcon(c.type)}</span>
+                <span class="tree-type-icon${c.priority ? ` p-${c.priority}` : ''}">${getTypeIcon(c.type)}</span>
                 <span class="child-link" data-id="${c.id}">${esc(c.title)}</span>
-                ${c.priority ? `<span class="tree-badge p-${c.priority}" style="margin-left:auto;">${['Alta','Media','Baja'][c.priority-1]}</span>` : ''}
               </div>`;
             }).join('')}
           </div>
@@ -342,7 +339,7 @@ export class TaskView {
       .filter(s => s.id !== item.id && (s.type === 'task' || s.type === 'carpeta'))
       .sort((a, b) => (a.priority ?? 2) - (b.priority ?? 2));
 
-    const estadoCheckbox = `<span class="tree-type-icon" style="margin-right:4px;">${getTypeIcon('task')}</span>`;
+    const estadoCheckbox = `<span class="tree-type-icon${item.priority ? ` p-${item.priority}` : ''}" style="margin-right:4px;">${getTypeIcon('task')}</span>`;
 
     const siblingsHtml = siblings.length > 0
       ? `<div class="panel-field">
@@ -355,9 +352,8 @@ export class TaskView {
          <div class="detail-children">
             ${siblings.map(s => {
               return `<div class="detail-child">
-                <span class="tree-type-icon">${getTypeIcon(s.type)}</span>
+                <span class="tree-type-icon${s.priority ? ` p-${s.priority}` : ''}">${getTypeIcon(s.type)}</span>
                 <span class="child-link" data-id="${s.id}">${esc(s.title)}</span>
-               ${s.priority ? `<span class="tree-badge p-${s.priority}" style="margin-left:auto;">${['Alta','Media','Baja'][s.priority-1]}</span>` : ''}
              </div>`;
            }).join('')}
          </div></div></div>`
@@ -374,9 +370,8 @@ export class TaskView {
          <div class="detail-children">
             ${children.map(c => {
               return `<div class="detail-child">
-                <span class="tree-type-icon">${getTypeIcon(c.type)}</span>
+                <span class="tree-type-icon${c.priority ? ` p-${c.priority}` : ''}">${getTypeIcon(c.type)}</span>
                 <span class="child-link" data-id="${c.id}">${esc(c.title)}</span>
-               ${c.priority ? `<span class="tree-badge p-${c.priority}" style="margin-left:auto;">${['Alta','Media','Baja'][c.priority-1]}</span>` : ''}
              </div>`;
            }).join('')}
          </div></div></div>`
@@ -384,7 +379,7 @@ export class TaskView {
 
     return `
       <div class="panel-field"><label>Título</label><div class="panel-value-title">${estadoCheckbox}${esc(item.title)}</div></div>
-      ${item.priority ? `<div class="panel-field"><label>Prioridad</label><div><span class="tree-badge p-${item.priority}">${priorityLabel[item.priority]}</span></div></div>` : ''}
+      ${item.priority ? `<div class="panel-field"><label>Prioridad</label><div class="priority-inline p-${item.priority}">${priorityLabel[item.priority]}</div></div>` : ''}
       <div class="panel-field"><label>Estado</label>${renderTaskStateButtons(item.estado, { id: 'task-detail-estado' })}</div>
       <div class="panel-field"><label>Fechas</label><div class="panel-value-date">${item.fecha_inicio || '—'} → ${item.fecha_fin || '—'}</div></div>
       <div class="panel-field"><label>Tags</label><div class="panel-value-tags">${tags}</div></div>
@@ -405,7 +400,12 @@ export class TaskView {
         </div>
       </div>
       <div class="panel-field"><label>Estado</label>${renderTaskStateButtons(item.estado, { id: 'task-edit-estado' })}</div>
-      <div class="panel-field"><label>Fechas</label><div style="display:flex;gap:8px;"><input id="task-edit-fi" type="date" value="${item.fecha_inicio || ''}" style="flex:1;"><input id="task-edit-ff" type="date" value="${item.fecha_fin || ''}" style="flex:1;"></div></div>
+      <div class="panel-field"><label>Fechas</label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <div style="flex:1;min-width:120px;"><label style="font-size:11px;color:var(--text-secondary);">Fecha inicio</label><input id="task-edit-fi" type="date" value="${item.fecha_inicio || ''}"></div>
+          <div style="flex:1;min-width:120px;"><label style="font-size:11px;color:var(--text-secondary);">Fecha fin</label><input id="task-edit-ff" type="date" value="${item.fecha_fin || ''}"></div>
+        </div>
+      </div>
       <div class="panel-field"><label>Tags</label><input id="task-edit-tags" type="text" value="${(item.tags || []).join(', ')}" placeholder="tag1, tag2, ..."></div>
       <div class="panel-field"><label>Contenido (Markdown)</label>
         <button class="btn btn-secondary" id="task-edit-md-help" style="font-size:11px;padding:3px 8px;margin-bottom:4px;">? MD</button>

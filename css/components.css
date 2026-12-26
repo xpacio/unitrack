@@ -156,6 +156,7 @@
 .estado-opt.selected.estado-en_curso { border-color: var(--primary); background: var(--primary-light); color: var(--primary); }
 .estado-opt.selected.estado-pausada { border-color: var(--warning); background: var(--warning-light); color: var(--warning); }
 .estado-opt.selected.estado-completada { border-color: var(--success); background: var(--success-light); color: var(--success); }
+.estado-opt.selected.estado-pagado { border-color: var(--success); background: var(--success-light); color: var(--success); }
 
 .search-bar {
   position: relative;

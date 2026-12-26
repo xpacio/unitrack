@@ -164,7 +164,7 @@ export class TimelineView {
     return `
       <div class="panel-field"><label>Título</label><div class="panel-value-title">${esc(item.title)}</div></div>
       <div class="panel-field"><label>Tipo</label><div><span class="tl-type-badge ${item.type}">${typeLabel}</span></div></div>
-      ${item.priority ? `<div class="panel-field"><label>Prioridad</label><div><span class="tree-badge p-${item.priority}">${priorityLabel[item.priority]}</span></div></div>` : ''}
+      ${item.priority ? `<div class="panel-field"><label>Prioridad</label><div class="priority-inline p-${item.priority}">${priorityLabel[item.priority]}</div></div>` : ''}
       <div class="panel-field"><label>Fechas</label><div class="panel-value-date">${item.fecha_inicio || '—'} → ${item.fecha_fin || '—'}</div></div>
       <div class="panel-field"><label>Tags</label><div class="panel-value-tags">${tags || '<span class="text-muted">Sin tags</span>'}</div></div>
       <div class="panel-field"><label>Cuenta regresiva</label><div><span class="tl-countdown ${countdownClass}">${countdown.text}</span></div></div>
@@ -182,7 +182,12 @@ export class TimelineView {
           <button class="priority-opt p-3 ${item.priority === 3 ? 'selected' : ''}" data-p="3">🟢 Baja</button>
         </div>
       </div>
-      <div class="panel-field"><label>Fechas</label><div style="display:flex;gap:8px;"><input id="tl-edit-fi" type="date" value="${item.fecha_inicio || ''}" style="flex:1;"><input id="tl-edit-ff" type="date" value="${item.fecha_fin || ''}" style="flex:1;"></div></div>
+      <div class="panel-field"><label>Fechas</label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <div style="flex:1;min-width:120px;"><label style="font-size:11px;color:var(--text-secondary);">Fecha inicio</label><input id="tl-edit-fi" type="date" value="${item.fecha_inicio || ''}"></div>
+          <div style="flex:1;min-width:120px;"><label style="font-size:11px;color:var(--text-secondary);">Fecha fin</label><input id="tl-edit-ff" type="date" value="${item.fecha_fin || ''}"></div>
+        </div>
+      </div>
       <div class="panel-field"><label>Contenido (Markdown)</label>
         <button class="btn btn-secondary" id="tl-edit-md-help" style="font-size:11px;padding:3px 8px;margin-bottom:4px;">? MD</button>
         <textarea id="tl-edit-content" style="width:100%;min-height:150px;padding:8px;border:1px solid var(--border);border-radius:var(--radius-sm);font-family:var(--font-mono);font-size:13px;resize:vertical;">${esc(item.content || '')}</textarea>

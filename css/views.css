@@ -245,6 +245,8 @@
 
 .fz-row-body { cursor: pointer; min-width: 0; }
 .fz-row-title { font-size: 14px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fz-paid-icon { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin-right: 4px; vertical-align: -3px; color: var(--success); }
+.fz-paid-icon svg { width: 14px; height: 14px; }
 .fz-row-meta { font-size: 12px; color: var(--text-secondary); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 2px; }
 .fz-row-amount { font-weight: 600; color: var(--text); }
 .fz-row-date { color: var(--text-muted); }

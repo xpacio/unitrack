@@ -1,5 +1,5 @@
 import { createItem } from '../store.js';
-import { esc, escAttr, TYPE_LABELS, renderTaskStateButtons } from '../helpers.js';
+import { esc, escAttr, TYPE_LABELS, renderTaskStateButtons, todayLocalStr, avanzarPeriodoSuscripcion } from '../helpers.js';
 import { logEvent } from '../logger.js';
 
 export class ItemForm {
@@ -48,7 +48,10 @@ export class ItemForm {
   }
 
   render(data) {
-    const item = data || { type: this.currentType, title: '', content: '', parent_id: this.parentId, priority: 2, fecha_inicio: '', fecha_fin: '', tags: [], estado: 'pendiente', monto: 0, periodicidad: '', meta: 0, acumulado: 0 };
+    const item = data || { type: this.currentType, title: '', content: '', parent_id: this.parentId, priority: 2, fecha_inicio: '', fecha_fin: '', tags: [], estado: 'pendiente', monto: 0, periodicidad: this.currentType === 'suscripcion' ? 'mensual' : '', meta: 0, acumulado: 0 };
+    if (!data && item.type === 'suscripcion' && !item.fecha_inicio) {
+      item.fecha_inicio = avanzarPeriodoSuscripcion(todayLocalStr(), item.periodicidad || 'mensual');
+    }
     this.tags = [...(item.tags || [])];
 
     this.body.innerHTML = `
@@ -114,18 +117,18 @@ export class ItemForm {
       </div>
       <div class="panel-field" id="f-dates-group">
         <div style="display:flex;gap:8px;">
-          <div style="flex:1">
-            <label>Fecha inicio / Próximo pago</label>
+          <div style="flex:1" id="f-fecha-inicio-wrap">
+            <label id="f-fecha-inicio-label">Fecha inicio</label>
             <input id="f-fecha-inicio" type="date" value="${item.fecha_inicio || ''}">
           </div>
-          <div style="flex:1">
-            <label>Fecha fin</label>
+          <div style="flex:1" id="f-fecha-fin-wrap">
+            <label id="f-fecha-fin-label">Fecha fin</label>
             <input id="f-fecha-fin" type="date" value="${item.fecha_fin || ''}">
           </div>
         </div>
       </div>
       <div class="panel-field" id="f-estado-group">
-        <label>Estado</label>
+        <label id="f-estado-label">Estado</label>
         <select id="f-estado">
         </select>
         <div id="f-estado-buttons"></div>
@@ -147,18 +150,47 @@ export class ItemForm {
     this.attachEvents();
     this.updateVisibility(item.type);
     this.updateEstadoOptions(item);
+    this.updateDateFields(item.type);
   }
 
   updateEstadoOptions(item) {
     const sel = this.body.querySelector('#f-estado');
     const buttons = this.body.querySelector('#f-estado-buttons');
     if (!sel || !buttons) return;
+    const label = this.body.querySelector('#f-estado-label');
     const type = this.body.querySelector('#f-type').value;
+    if (label) label.textContent = (type === 'suscripcion' && !this.currentId) ? 'Pago inicial' : 'Estado';
     if (type === 'task') {
       const estado = ['pendiente', 'en_curso', 'pausada', 'completada'].includes(item.estado) ? item.estado : 'pendiente';
       sel.style.display = 'none';
       sel.innerHTML = '';
       buttons.innerHTML = renderTaskStateButtons(estado);
+      return;
+    }
+    if (type === 'gasto') {
+      const estado = item.estado === 'pagado' ? 'pagado' : 'pendiente';
+      sel.style.display = 'none';
+      sel.innerHTML = '';
+      buttons.innerHTML = `<div class="estado-group" id="f-gasto-estado" role="radiogroup" aria-label="Estado">${[
+        ['pendiente', 'Pendiente'],
+        ['pagado', 'Pagado'],
+      ].map(([valor, texto]) => {
+        const selected = valor === estado;
+        return `<button type="button" class="estado-opt estado-${valor}${selected ? ' selected' : ''}" data-estado="${valor}" role="radio" aria-checked="${selected}">${texto}</button>`;
+      }).join('')}</div>`;
+      return;
+    }
+    if (type === 'suscripcion' && !this.currentId) {
+      const pago = item.pagoInicial === 'pagado' ? 'pagado' : 'pendiente';
+      sel.style.display = 'none';
+      sel.innerHTML = '';
+      buttons.innerHTML = `<div class="estado-group" id="f-pago-inicial" role="radiogroup" aria-label="Pago inicial">${[
+        ['pagado', 'Pagado'],
+        ['pendiente', 'Pendiente <span style="font-weight:400;">(pago al final del periodo)</span>'],
+      ].map(([valor, texto]) => {
+        const selected = valor === pago;
+        return `<button type="button" class="estado-opt estado-${valor}${selected ? ' selected' : ''}" data-pago="${valor}" role="radio" aria-checked="${selected}">${texto}</button>`;
+      }).join('')}</div>`;
       return;
     }
     buttons.innerHTML = '';
@@ -168,8 +200,6 @@ export class ItemForm {
       opts = ['activa', 'pausada', 'cancelada'];
     } else if (type === 'ahorro') {
       opts = ['activa', 'completada'];
-    } else if (type === 'gasto') {
-      opts = ['pendiente', 'pagado'];
     } else if (type === 'note' || type === 'carpeta') {
       opts = [];
     } else {
@@ -181,13 +211,49 @@ export class ItemForm {
     ).join('');
   }
 
+  updateDateFields(type) {
+    const fiLabel = this.body.querySelector('#f-fecha-inicio-label');
+    const ffLabel = this.body.querySelector('#f-fecha-fin-label');
+    const ffWrap = this.body.querySelector('#f-fecha-fin-wrap');
+    if (!fiLabel || !ffLabel || !ffWrap) return;
+    if (type === 'suscripcion') {
+      fiLabel.textContent = 'Próximo pago';
+      ffLabel.textContent = 'Fecha fin';
+      ffWrap.style.display = '';
+      return;
+    }
+    if (type === 'gasto') {
+      fiLabel.textContent = 'Fecha inicio';
+      ffLabel.textContent = 'Fecha límite de pago';
+      const estado = this.body.querySelector('#f-estado-buttons .estado-opt.selected')?.dataset.estado
+        || this.body.querySelector('#f-estado')?.value || 'pendiente';
+      ffWrap.style.display = estado === 'pagado' ? 'none' : '';
+      return;
+    }
+    fiLabel.textContent = 'Fecha inicio';
+    ffLabel.textContent = 'Fecha fin';
+    ffWrap.style.display = '';
+  }
+
   attachEvents() {
     const typeSel = this.body.querySelector('#f-type');
     typeSel.addEventListener('change', () => {
       this.currentType = typeSel.value;
       this.updateVisibility(typeSel.value);
       this.updateEstadoOptions({ type: typeSel.value, estado: null });
+      if (typeSel.value === 'suscripcion') {
+        const per = this.body.querySelector('#f-periodicidad');
+        if (per && !per.value) per.value = 'mensual';
+      }
+      this.updateDateFields(typeSel.value);
     });
+
+    const estadoSel = this.body.querySelector('#f-estado');
+    if (estadoSel) {
+      estadoSel.addEventListener('change', () => {
+        this.updateDateFields(this.body.querySelector('#f-type').value);
+      });
+    }
 
     const container = this.body.querySelector('#tags-container');
     container.addEventListener('click', (e) => {
@@ -217,6 +283,7 @@ export class ItemForm {
           b.classList.toggle('selected', selected);
           b.setAttribute('aria-checked', selected ? 'true' : 'false');
         });
+        this.updateDateFields(this.body.querySelector('#f-type').value);
         return;
       }
       if (e.target.id === 'f-prod-add') {
@@ -285,6 +352,7 @@ export class ItemForm {
     per.style.display = type === 'suscripcion' ? '' : 'none';
     ag.style.display = type === 'ahorro' ? '' : 'none';
     prg.style.display = type === 'gasto' ? '' : 'none';
+    this.updateDateFields(type);
   }
 
   submit() {
@@ -314,9 +382,26 @@ export class ItemForm {
       ? childrenData.reduce((s, p) => s + (p.cantidad * p.precio_unitario), 0)
       : montoUser;
 
-    const estadoSeleccionado = type === 'task'
-      ? (this.body.querySelector('#f-estado-buttons .estado-opt.selected')?.dataset.estado || 'pendiente')
-      : this.body.querySelector('#f-estado').value;
+    const esNuevaSuscripcion = type === 'suscripcion' && !this.currentId;
+    let estadoSeleccionado;
+    let pagoInicial = null;
+    if (type === 'task' || type === 'gasto') {
+      estadoSeleccionado = this.body.querySelector('#f-estado-buttons .estado-opt.selected')?.dataset.estado || 'pendiente';
+    } else if (esNuevaSuscripcion) {
+      estadoSeleccionado = 'activa';
+      pagoInicial = this.body.querySelector('#f-estado-buttons .estado-opt.selected')?.dataset.pago || 'pendiente';
+    } else {
+      estadoSeleccionado = this.body.querySelector('#f-estado').value;
+    }
+    const periodicidad = type === 'suscripcion' ? (this.body.querySelector('#f-periodicidad').value || 'mensual') : null;
+    let fechaInicio = type === 'ahorro' ? '' : this.body.querySelector('#f-fecha-inicio').value;
+    if (esNuevaSuscripcion && !fechaInicio) {
+      fechaInicio = avanzarPeriodoSuscripcion(todayLocalStr(), periodicidad);
+    }
+    const fechaFin = (type === 'ahorro' || (type === 'gasto' && estadoSeleccionado === 'pagado'))
+      ? ''
+      : this.body.querySelector('#f-fecha-fin').value;
+
     const base = {
       type,
       title,
@@ -324,11 +409,11 @@ export class ItemForm {
       parent_id: this.parentId,
       tags: this.tags,
       priority,
-      fecha_inicio: type === 'ahorro' ? '' : this.body.querySelector('#f-fecha-inicio').value,
-      fecha_fin: type === 'ahorro' || type === 'gasto' ? '' : this.body.querySelector('#f-fecha-fin').value,
+      fecha_inicio: fechaInicio,
+      fecha_fin: fechaFin,
       estado: (type === 'note' || type === 'carpeta') ? null : estadoSeleccionado,
       monto,
-      periodicidad: type === 'suscripcion' ? this.body.querySelector('#f-periodicidad').value : null,
+      periodicidad,
       meta: type === 'ahorro' ? parseFloat(this.body.querySelector('#f-meta').value) || 0 : 0,
       acumulado: type === 'ahorro' ? parseFloat(this.body.querySelector('#f-acumulado').value) || 0 : 0,
     };
@@ -340,7 +425,19 @@ export class ItemForm {
       this.store.update(existing, (type === 'gasto' || type === 'task') ? estadoAnterior : undefined);
     } else {
       const parent = createItem(base);
-      if (type === 'gasto' && childrenData.length > 0) {
+      if (esNuevaSuscripcion && pagoInicial === 'pagado') {
+        // Prepago: el periodo inicial ya se pagó; se registra como gasto pagado.
+        const gastoInicial = createItem({
+          type: 'gasto',
+          title: `${parent.title} - Pago`,
+          content: `Pago de suscripción ${parent.title} - $${parent.monto}`,
+          monto: parent.monto,
+          fecha_inicio: todayLocalStr(),
+          tags: [...(parent.tags || [])],
+          estado: 'pagado',
+        });
+        this.store.batchAdd([parent, gastoInicial]);
+      } else if (type === 'gasto' && childrenData.length > 0) {
         const children = childrenData.map(c => createItem({
           type: 'gasto',
           title: c.nombre,
@@ -350,6 +447,7 @@ export class ItemForm {
           precio_unitario: c.precio_unitario,
           parent_id: parent.id,
           fecha_inicio: parent.fecha_inicio,
+          fecha_fin: parent.estado === 'pagado' ? '' : parent.fecha_fin,
           tags: parent.tags,
           estado: parent.estado === 'pagado' ? 'pagado' : 'pendiente',
         }));

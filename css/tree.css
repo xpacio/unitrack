@@ -109,10 +109,6 @@
   letter-spacing: 0.3px;
 }
 
-.tree-badge.p-1 { background: var(--priority-1-bg); color: var(--priority-1); }
-.tree-badge.p-2 { background: var(--priority-2-bg); color: var(--priority-2); }
-.tree-badge.p-3 { background: var(--priority-3-bg); color: var(--priority-3); }
-
 .tree-date {
   font-size: 11px;
   color: var(--text-muted);
@@ -149,6 +145,14 @@
   color: var(--text-muted);
 }
 .tree-type-icon svg { width: 24px; height: 24px; }
+.tree-type-icon.p-1 { color: var(--priority-1); }
+.tree-type-icon.p-2 { color: var(--priority-2); }
+.tree-type-icon.p-3 { color: var(--priority-3); }
+
+.priority-inline { font-weight: 600; }
+.priority-inline.p-1 { color: var(--priority-1); }
+.priority-inline.p-2 { color: var(--priority-2); }
+.priority-inline.p-3 { color: var(--priority-3); }
 
 .tree-count-badge {
   font-size: 11px;

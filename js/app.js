@@ -6,7 +6,7 @@ import { TaskView } from './views/taskView.js';
 import { NoteView } from './views/noteView.js';
 import { TimelineView } from './views/timelineView.js';
 import { FinanzaView } from './views/finanzaView.js';
-import { esc, escAttr, montoGastoArbol } from './helpers.js';
+import { esc, escAttr, montoGastoArbol, getTypeIcon } from './helpers.js';
 import * as clipboard from './clipboard.js';
 import { initAuthUI } from './authUI.js';
 import { logEvent } from './logger.js';
@@ -452,12 +452,14 @@ function renderSearchResults(q) {
       const viewedMark = searchState.viewedIds.has(item.id)
         ? '<span class="search-viewed-mark" title="Ya abierto" aria-label="Visto" style="color:var(--primary);font-weight:700;">*</span> '
         : '';
+      const priorityClass = item.priority ? ` p-${item.priority}` : '';
+      const typeIcon = getTypeIcon(item.type);
       html += `<div class="search-result-item" data-item-id="${item.id}">
+        ${typeIcon ? `<span class="tree-type-icon${priorityClass}">${typeIcon}</span>` : ''}
         <div style="flex:1;min-width:0;">
           <div style="font-weight:500;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${viewedMark}${esc(item.title)}</div>
           ${preview ? `<div style="font-size:12px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(preview)}</div>` : ''}
         </div>
-        ${item.priority ? `<span class="tree-badge p-${item.priority}">${['Alta','Media','Baja'][item.priority-1]}</span>` : ''}
         ${monto ? `<span style="font-size:13px;font-weight:600;flex-shrink:0;">$${Number(monto).toLocaleString('es-MX',{minimumFractionDigits:2})}</span>` : ''}
       </div>`;
     }
@@ -525,14 +527,15 @@ function showTagResults(tag) {
 
   function renderTagResult(item) {
     const preview = (item.content || '').replace(/[#*`\[\]]/g, '').trim().slice(0, 100);
+    const priorityClass = item.priority ? ` p-${item.priority}` : '';
+    const typeIcon = getTypeIcon(item.type);
     return `
       <div class="tag-result-item" data-item-id="${item.id}">
-        <span class="type-badge ${item.type}">${item.type === 'task' ? 'Tarea' : item.type === 'note' ? 'Nota' : 'Evento'}</span>
+        ${typeIcon ? `<span class="tree-type-icon${priorityClass}">${typeIcon}</span>` : ''}
         <div style="flex:1;min-width:0;">
           <div style="font-weight:500;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(item.title)}</div>
           ${preview ? `<div style="font-size:12px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(preview)}</div>` : ''}
         </div>
-        ${item.priority ? `<span class="tree-badge p-${item.priority}">${['Alta','Media','Baja'][item.priority-1]}</span>` : ''}
       </div>
     `;
   }

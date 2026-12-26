@@ -1,10 +1,11 @@
-import { todayLocalStr, parseLocalDate, formatDateInput, importeGasto, propioGasto, hijosGasto, montoGastoArbol, TYPE_LABELS } from './helpers.js';
+import { todayLocalStr, parseLocalDate, formatDateInput, avanzarPeriodoSuscripcion, importeGasto, propioGasto, hijosGasto, montoGastoArbol, TYPE_LABELS } from './helpers.js';
 import { logEvent } from './logger.js';
 import { Persistence } from './persistence.js';
 import { SyncEngine } from './syncEngine.js';
 
 export function createItem(data = {}) {
   const type = data.type || 'task';
+  const estado = data.estado || (type === 'note' || type === 'carpeta' ? null : type === 'suscripcion' ? 'activa' : 'pendiente');
   return {
     id: crypto.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
     type,
@@ -14,8 +15,8 @@ export function createItem(data = {}) {
     tags: data.tags || [],
     priority: data.priority ?? (type === 'note' || type === 'carpeta' ? null : type === 'ahorro' ? null : 2),
     fecha_inicio: data.fecha_inicio || todayLocalStr(),
-    fecha_fin: data.fecha_fin || '',
-    estado: data.estado || (type === 'note' || type === 'carpeta' ? null : type === 'suscripcion' ? 'activa' : 'pendiente'),
+    fecha_fin: type === 'gasto' && estado === 'pagado' ? '' : (data.fecha_fin || ''),
+    estado,
     monto: data.monto ?? 0,
     periodicidad: data.periodicidad || null,
     meta: data.meta ?? 0,
@@ -318,6 +319,7 @@ export class Store {
     this._dirtyIds.add(item.id);
     if (item.type === 'gasto') {
       if (item.estado === 'pagado') {
+        item.fecha_fin = '';
         this._cascadaEstadoGastos(item.id, 'pagado', now);
       } else if (estadoAnterior === 'pagado') {
         this._cascadaEstadoGastos(item.id, 'pendiente', now);
@@ -594,14 +596,12 @@ export class Store {
       monto: item.monto,
       fecha_inicio: todayLocalStr(),
       tags: [...(item.tags || [])],
+      estado: 'pagado',
     });
     this.items.push(gasto);
     this._dirtyIds.add(gasto.id);
 
-    const advance = item.periodicidad === 'bimestral' ? 60 : 30;
-    const next = parseLocalDate(item.fecha_inicio);
-    next.setDate(next.getDate() + advance);
-    item.fecha_inicio = formatDateInput(next);
+    item.fecha_inicio = avanzarPeriodoSuscripcion(item.fecha_inicio, item.periodicidad);
     item.updated = Date.now();
     this._dirtyIds.add(item.id);
 
@@ -630,8 +630,16 @@ export class Store {
   // Propaga el estado pagado/pendiente a los productos gasto descendientes.
   _cascadaEstadoGastos(parentId, estado, now) {
     for (const hijo of hijosGasto(this, parentId)) {
+      let cambio = false;
       if (hijo.estado !== estado) {
         hijo.estado = estado;
+        cambio = true;
+      }
+      if (estado === 'pagado' && hijo.fecha_fin) {
+        hijo.fecha_fin = '';
+        cambio = true;
+      }
+      if (cambio) {
         hijo.updated = now;
         this._dirtyIds.add(hijo.id);
       }
