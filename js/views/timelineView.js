@@ -1,5 +1,5 @@
 import * as clipboard from '../clipboard.js';
-import { todayLocalStr, parseLocalDate, esc, escAttr, renderMarkdown } from '../helpers.js';
+import { todayLocalStr, parseLocalDate, esc, escAttr, renderMarkdown, renderTaskStateButtons } from '../helpers.js';
 
 export class TimelineView {
   constructor(store, form, onTagClick) {
@@ -68,7 +68,7 @@ export class TimelineView {
         return;
       }
 
-      const card = e.target.closest('.timeline-card');
+      const card = e.target.closest('.tl-card');
       if (card) {
         const item = this.store.getById(card.dataset.id);
         if (item) this.openDetail(item);
@@ -110,6 +110,20 @@ export class TimelineView {
         if (this.onTagClick) this.onTagClick(el.dataset.tag);
       });
     });
+
+    const detailEstado = body.querySelector('#tl-detail-estado');
+    if (detailEstado) {
+      detailEstado.addEventListener('click', (e) => {
+        const estadoBtn = e.target.closest('.estado-opt[data-estado]');
+        if (!estadoBtn || item.type !== 'task' || item.estado === estadoBtn.dataset.estado) return;
+        const estadoAnterior = item.estado;
+        item.estado = estadoBtn.dataset.estado;
+        item.updated = Date.now();
+        this.store.update(item, estadoAnterior);
+        this.render();
+        this.openDetail(item);
+      });
+    }
 
     const editBtn = actions.querySelector('#tl-detail-edit');
     if (editBtn) {
@@ -164,6 +178,7 @@ export class TimelineView {
     return `
       <div class="panel-field"><label>Título</label><div class="panel-value-title">${esc(item.title)}</div></div>
       <div class="panel-field"><label>Tipo</label><div><span class="tl-type-badge ${item.type}">${typeLabel}</span></div></div>
+      ${item.type === 'task' ? `<div class="panel-field"><label>Estado</label>${renderTaskStateButtons(item.estado, { id: 'tl-detail-estado' })}</div>` : ''}
       ${item.priority ? `<div class="panel-field"><label>Prioridad</label><div class="priority-inline p-${item.priority}">${priorityLabel[item.priority]}</div></div>` : ''}
       <div class="panel-field"><label>Fechas</label><div class="panel-value-date">${item.fecha_inicio || '—'} → ${item.fecha_fin || '—'}</div></div>
       <div class="panel-field"><label>Tags</label><div class="panel-value-tags">${tags || '<span class="text-muted">Sin tags</span>'}</div></div>
@@ -182,6 +197,7 @@ export class TimelineView {
           <button class="priority-opt p-3 ${item.priority === 3 ? 'selected' : ''}" data-p="3">🟢 Baja</button>
         </div>
       </div>
+      ${item.type === 'task' ? `<div class="panel-field"><label>Estado</label>${renderTaskStateButtons(item.estado, { id: 'tl-edit-estado' })}</div>` : ''}
       <div class="panel-field"><label>Fechas</label>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <div style="flex:1;min-width:120px;"><label style="font-size:11px;color:var(--text-secondary);">Fecha inicio</label><input id="tl-edit-fi" type="date" value="${item.fecha_inicio || ''}"></div>
@@ -196,6 +212,25 @@ export class TimelineView {
   }
 
   attachEditEvents(item) {
+    document.querySelectorAll('#detail-panel .priority-opt').forEach(btn => {
+      btn.addEventListener('click', () => {
+        btn.closest('.priority-group')?.querySelectorAll('.priority-opt').forEach(opt => {
+          opt.classList.toggle('selected', opt === btn);
+        });
+      });
+    });
+
+    const editEstado = document.getElementById('tl-edit-estado');
+    editEstado?.querySelectorAll('.estado-opt').forEach(btn => {
+      btn.addEventListener('click', () => {
+        editEstado.querySelectorAll('.estado-opt').forEach(opt => {
+          const selected = opt === btn;
+          opt.classList.toggle('selected', selected);
+          opt.setAttribute('aria-checked', selected ? 'true' : 'false');
+        });
+      });
+    });
+
     document.getElementById('tl-edit-md-help')?.addEventListener('click', () => {
       document.getElementById('modal-md').classList.add('open');
     });
@@ -204,12 +239,17 @@ export class TimelineView {
       const title = document.getElementById('tl-edit-title')?.value.trim();
       if (!title) { alert('El título es obligatorio'); return; }
       const selPri = document.querySelector('#detail-panel .priority-opt.selected');
+      const estadoAnterior = item.estado;
       item.title = title;
       item.priority = parseInt(selPri?.dataset.p || '2');
+      if (item.type === 'task') {
+        item.estado = document.querySelector('#tl-edit-estado .estado-opt.selected')?.dataset.estado || item.estado;
+      }
       item.fecha_inicio = document.getElementById('tl-edit-fi')?.value || '';
       item.fecha_fin = document.getElementById('tl-edit-ff')?.value || '';
       item.content = document.getElementById('tl-edit-content')?.value || '';
-      this.store.update(item);
+      this.store.update(item, item.type === 'task' ? estadoAnterior : undefined);
+      this.render();
       this.openDetail(item);
     });
 
@@ -237,7 +277,7 @@ export class TimelineView {
     }
 
     return Array.from(map.values())
-      .sort((a, b) => a.date - b.date)
+      .sort((a, b) => b.date - a.date)
       .map(day => {
         day.items.sort((a, b) => (a.priority ?? 2) - (b.priority ?? 2));
         day.isToday = day.date.getTime() === today.getTime();

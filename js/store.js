@@ -564,7 +564,7 @@ export class Store {
       .sort((a, b) => {
         const da = parseLocalDate(a.fecha_inicio);
         const db = parseLocalDate(b.fecha_inicio);
-        if (da - db !== 0) return da - db;
+        if (db - da !== 0) return db - da;
         return (a.priority ?? 2) - (b.priority ?? 2);
       });
   }
