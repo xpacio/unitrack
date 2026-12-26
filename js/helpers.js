@@ -68,6 +68,18 @@ export function importeGasto(item) {
   return redondear(item.monto || 0);
 }
 
+// Un producto gasto está pagado si él o alguno de sus padres gasto lo está.
+export function esGastoPagado(store, item) {
+  const vistos = new Set();
+  let actual = item;
+  while (actual && actual.type === 'gasto' && !vistos.has(actual.id)) {
+    vistos.add(actual.id);
+    if (actual.estado === 'pagado') return true;
+    actual = actual.parent_id ? store.getById(actual.parent_id) : null;
+  }
+  return false;
+}
+
 // Productos (hijos directos tipo gasto) de un ítem. Única implementación.
 export function hijosGasto(store, parentId) {
   if (!store || !parentId) return [];

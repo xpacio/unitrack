@@ -9,29 +9,28 @@ export class TaskView {
     this.onTagClick = onTagClick;
     this.container = document.getElementById('view-tasks');
     this.currentDetailId = null;
-    this.tree = new TreeRenderer(store);
+    this.tree = new TreeRenderer(store, ['carpeta', 'task']);
     this.render();
   }
 
   render() {
-    const all = [...this.store.getByType('carpeta'), ...this.store.getByType('task')];
-    const sortFn = (a, b) => {
+    const treeHtml = this.tree.render(null, 0, (item, depth, isExpanded, hasChildren) => this.renderRow(item, depth, isExpanded, hasChildren), (a, b) => {
       if (a.type === 'carpeta' && b.type !== 'carpeta') return -1;
       if (a.type !== 'carpeta' && b.type === 'carpeta') return 1;
       return (a.priority ?? 2) - (b.priority ?? 2);
-    };
+    });
     this.container.innerHTML = `
       <div class="tree-root" id="task-tree">
-        ${this.tree.render(null, 0, (item, depth, isExpanded, hasChildren) => this.renderRow(item, depth, isExpanded, hasChildren), sortFn)}
+        ${treeHtml}
       </div>
-      ${all.length === 0 ? this.emptyState() : ''}
+      ${treeHtml.trim() === '' ? this.emptyState() : ''}
     `;
     this.attachEvents();
   }
 
   renderRow(item, depth, isExpanded, hasChildren) {
     if (item.type === 'carpeta') {
-      const childCount = this.store.getChildren(item.id).length;
+      const childCount = this.tree.childCount(item.id);
       const tags = item.tags?.length
         ? item.tags.map(t => `<span class="tree-badge tag-clickable" data-tag="${esc(t)}" style="background:var(--primary-light);color:var(--primary);cursor:pointer;">${esc(t)}</span>`).join('')
         : '';
@@ -62,7 +61,7 @@ export class TaskView {
       ? item.tags.map(t => `<span class="tree-badge tag-clickable" data-tag="${esc(t)}" style="background:var(--primary-light);color:var(--primary);cursor:pointer;">${esc(t)}</span>`).join('')
       : '';
 
-    const childCount = hasChildren ? this.store.getChildren(item.id).length : 0;
+    const childCount = hasChildren ? this.tree.childCount(item.id) : 0;
     const isTerminal = _terminalEstados.includes(item.estado);
 
     return `
@@ -122,7 +121,7 @@ export class TaskView {
                 }
               }
               item.updated = Date.now();
-              this.store.update(item);
+              this.store.update(item, item.type === 'gasto' ? oldEstado : undefined);
               this.render();
             }
           }
@@ -175,6 +174,7 @@ export class TaskView {
 
   openFolderDetail(item, panel, body, title, actions) {
     const children = this.store.getChildren(item.id)
+      .filter(c => c.type === 'task' || c.type === 'carpeta')
       .sort((a, b) => (a.priority ?? 2) - (b.priority ?? 2));
 
     title.textContent = esc(item.title);
@@ -306,9 +306,10 @@ export class TaskView {
       : 'Sin tags';
 
     const children = this.store.getChildren(item.id)
+      .filter(c => c.type === 'task' || c.type === 'carpeta')
       .sort((a, b) => (a.priority ?? 2) - (b.priority ?? 2));
     const siblings = this.store.getChildren(item.parent_id)
-      .filter(s => s.id !== item.id)
+      .filter(s => s.id !== item.id && (s.type === 'task' || s.type === 'carpeta'))
       .sort((a, b) => (a.priority ?? 2) - (b.priority ?? 2));
 
     const estadoCheckbox = `<span class="tree-type-icon" style="margin-right:4px;">${getTypeIcon('task')}</span>`;

@@ -242,12 +242,20 @@ export class Store {
     this.sync().catch(() => {});
   }
 
-  update(item) {
+  update(item, estadoAnterior = undefined) {
     const idx = this.items.findIndex(i => i.id === item.id);
     if (idx === -1) return;
-    item.updated = Date.now();
+    const now = Date.now();
+    item.updated = now;
     this.items[idx] = item;
     this._dirtyIds.add(item.id);
+    if (item.type === 'gasto') {
+      if (item.estado === 'pagado') {
+        this._cascadaEstadoGastos(item.id, 'pagado', now);
+      } else if (estadoAnterior === 'pagado') {
+        this._cascadaEstadoGastos(item.id, 'pendiente', now);
+      }
+    }
     this.recalcGastoParent(item.parent_id);
     this._pendingCount = this._dirtyIds.size + this._pendingDeletes.length;
     this.save();
@@ -538,6 +546,18 @@ export class Store {
   // Monto de un gasto contando productos anidados. Delegado al helper único.
   _montoGasto(item) {
     return montoGastoArbol(this, item);
+  }
+
+  // Propaga el estado pagado/pendiente a los productos gasto descendientes.
+  _cascadaEstadoGastos(parentId, estado, now) {
+    for (const hijo of hijosGasto(this, parentId)) {
+      if (hijo.estado !== estado) {
+        hijo.estado = estado;
+        hijo.updated = now;
+        this._dirtyIds.add(hijo.id);
+      }
+      this._cascadaEstadoGastos(hijo.id, estado, now);
+    }
   }
 
   // Mantiene el monto del padre alineado con sus productos.

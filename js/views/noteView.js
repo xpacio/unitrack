@@ -8,24 +8,24 @@ export class NoteView {
     this.form = form;
     this.onTagClick = onTagClick;
     this.container = document.getElementById('view-notes');
-    this.tree = new TreeRenderer(store);
+    this.tree = new TreeRenderer(store, ['carpeta', 'note']);
     this.render();
   }
 
   render() {
-    const all = [...this.store.getByType('carpeta'), ...this.store.getByType('note')];
+    const treeHtml = this.tree.render(null, 0, (item, depth, isExpanded, hasChildren) => this.renderRow(item, depth, isExpanded, hasChildren));
     this.container.innerHTML = `
       <div class="tree-root" id="note-tree">
-        ${this.tree.render(null, 0, (item, depth, isExpanded, hasChildren) => this.renderRow(item, depth, isExpanded, hasChildren))}
+        ${treeHtml}
       </div>
-      ${all.length === 0 ? this.emptyState() : ''}
+      ${treeHtml.trim() === '' ? this.emptyState() : ''}
     `;
     this.attachEvents();
   }
 
   renderRow(item, depth, isExpanded, hasChildren) {
     if (item.type === 'carpeta') {
-      const childCount = this.store.getChildren(item.id).length;
+      const childCount = this.tree.childCount(item.id);
       const tags = item.tags?.length
         ? item.tags.map(t => `<span class="tree-badge tag-clickable" data-tag="${esc(t)}" style="background:var(--primary-light);color:var(--primary);cursor:pointer;">${esc(t)}</span>`).join('')
         : '';
@@ -159,7 +159,8 @@ export class NoteView {
   openFolderDetail(item, panel, body, title, actions) {
     title.textContent = esc(item.title);
 
-    const children = this.store.getChildren(item.id);
+    const children = this.store.getChildren(item.id)
+      .filter(c => c.type === 'note' || c.type === 'carpeta');
 
     body.innerHTML = `
       <div class="panel-field"><label>Título</label><div style="font-weight:600;font-size:16px;">${getTypeIcon('carpeta')} ${esc(item.title)}</div></div>

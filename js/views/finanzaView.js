@@ -1,5 +1,5 @@
 import * as clipboard from '../clipboard.js';
-import { todayLocalStr, parseLocalDate, esc, escAttr, renderMarkdown, importeGasto, propioGasto, hijosGasto, montoGastoArbol } from '../helpers.js';
+import { todayLocalStr, parseLocalDate, esc, escAttr, renderMarkdown, importeGasto, propioGasto, hijosGasto, montoGastoArbol, esGastoPagado } from '../helpers.js';
 
 export class FinanzaView {
   constructor(store, form, onTagClick) {
@@ -128,7 +128,7 @@ export class FinanzaView {
   }
 
   _gastoRow(item, indent) {
-    const pagado = item.estado === 'pagado';
+    const pagado = esGastoPagado(this.store, item);
     const tags = item.tags?.length
       ? item.tags.map(t => `<span class="fz-tag tag-clickable" data-tag="${esc(t)}">${esc(t)}</span>`).join('')
       : '';
@@ -193,14 +193,10 @@ export class FinanzaView {
         const msg = `¿Pagar ${item.title} - $${this.fmt(this._monto(item))}${detalleProductos}?`;
         if (confirm(msg)) {
           if (item.type === 'gasto') {
+            const estadoAnterior = item.estado;
             item.estado = 'pagado';
             item.updated = Date.now();
-            this.store.update(item);
-            for (const child of children) {
-              child.estado = 'pagado';
-              child.updated = Date.now();
-              this.store.update(child);
-            }
+            this.store.update(item, estadoAnterior);
           } else {
             this.store.paySubscription(item);
           }
@@ -307,6 +303,7 @@ export class FinanzaView {
 
   _saveDetailEdit() {
     const item = this._currentDetailItem;
+    const estadoAnterior = item.estado;
     const title = document.getElementById('fz-edit-title')?.value.trim();
     if (!title) { alert('El título es obligatorio'); return; }
     item.title = title;
@@ -333,7 +330,7 @@ export class FinanzaView {
       item.fecha_inicio = document.getElementById('fz-edit-fi')?.value || '';
       item.fecha_fin = document.getElementById('fz-edit-ff')?.value || '';
       item.estado = document.getElementById('fz-edit-estado')?.value || 'pendiente';
-      item.cantidad = parseInt(document.getElementById('fz-edit-cantidad')?.value) || 1;
+      item.cantidad = parseFloat(document.getElementById('fz-edit-cantidad')?.value) || 1;
       item.precio_unitario = parseFloat(document.getElementById('fz-edit-pu')?.value) || 0;
       // Con productos el monto es derivado; sin productos vale el capturado a mano.
       item.monto = this._monto(item);
@@ -346,7 +343,7 @@ export class FinanzaView {
       item.acumulado = parseFloat(document.getElementById('fz-edit-acumulado')?.value) || 0;
     }
 
-    this.store.update(item);
+    this.store.update(item, item.type === 'gasto' ? estadoAnterior : undefined);
     this.openDetail(item);
     this.render();
   }
@@ -394,6 +391,7 @@ export class FinanzaView {
     } else if (item.type === 'gasto') {
       const kids = this._hijosGasto(item.id);
       const isParent = kids.length > 0;
+      const pagado = esGastoPagado(this.store, item);
       const displayMonto = this._monto(item);
       const childrenHtml = isParent ? `
         <div class="panel-field"><label>Productos</label>
@@ -403,7 +401,7 @@ export class FinanzaView {
             const subtotal = importeGasto(k);
             return `<tr>
               <td>${esc(k.title)}</td>
-              <td style="text-align:center;">${k.cantidad ?? 1}</td>
+              <td style="text-align:center;">${Number(k.cantidad ?? 1) || 1}</td>
               <td style="text-align:right;">${(k.precio_unitario || 0) > 0 ? '$' + this.fmt(k.precio_unitario) : '—'}</td>
               <td style="text-align:right;font-weight:600;">$${this.fmt(subtotal)}</td>
             </tr>`;
@@ -413,9 +411,9 @@ export class FinanzaView {
         <div class="panel-field"><label>Monto</label><div style="font-weight:600;font-size:18px;">$${this.fmt(displayMonto)}</div></div>
         <div class="panel-field"><label>Fecha</label><div class="panel-value-date">${item.fecha_inicio ? parseLocalDate(item.fecha_inicio).toLocaleDateString('es', { day: 'numeric', month: 'long', year: 'numeric' }) : '—'}</div></div>
         ${item.fecha_fin ? `<div class="panel-field"><label>Fecha fin</label><div class="panel-value-date">${parseLocalDate(item.fecha_fin).toLocaleDateString('es', { day: 'numeric', month: 'long', year: 'numeric' })}</div></div>` : ''}
-        <div class="panel-field"><label>Estado</label><div style="font-weight:600;color:${item.estado === 'pagado' ? 'var(--success)' : 'var(--text-secondary)'};">${item.estado === 'pagado' ? 'Pagado' : 'Pendiente'}</div></div>
+        <div class="panel-field"><label>Estado</label><div style="font-weight:600;color:${pagado ? 'var(--success)' : 'var(--text-secondary)'};">${pagado ? 'Pagado' : 'Pendiente'}</div></div>
         ${childrenHtml}
-        ${item.estado === 'pagado' ? `<div style="margin-top:12px;"><button class="btn btn-primary" id="fz-detail-rebuy" style="width:100%;">Recomprar $${this.fmt(displayMonto)}</button></div>` : ''}
+        ${pagado ? `<div style="margin-top:12px;"><button class="btn btn-primary" id="fz-detail-rebuy" style="width:100%;">Recomprar $${this.fmt(displayMonto)}</button></div>` : ''}
       `;
     } else if (item.type === 'ahorro') {
       const pct = item.meta > 0 ? Math.min(100, Math.round((item.acumulado || 0) / item.meta * 100)) : 0;
@@ -453,7 +451,7 @@ export class FinanzaView {
       if (esCalculado) {
         const detalle = esCompuesto
           ? `Suma de ${productos.length} producto${productos.length > 1 ? 's' : ''}; se actualiza al editar un producto.`
-          : `Resultado de ${item.cantidad || 1} × $${this.fmt(item.precio_unitario || 0)}.`;
+          : `Resultado de ${Number(item.cantidad) || 1} × $${this.fmt(item.precio_unitario || 0)}.`;
         extraFields += `
         <div class="panel-field"><label>Monto (calculado)</label>
           <div style="font-weight:600;font-size:18px;">$${this.fmt(this._monto(item))}</div>
@@ -511,7 +509,7 @@ export class FinanzaView {
             <option value="pagado" ${item.estado === 'pagado' ? 'selected' : ''}>Pagado</option>
           </select>
         </div>
-        <div class="panel-field"><label>Cantidad</label><input id="fz-edit-cantidad" type="number" step="1" min="1" value="${item.cantidad || 1}" style="flex:1;"></div>
+        <div class="panel-field"><label>Cantidad</label><input id="fz-edit-cantidad" type="number" step="0.001" min="0.001" value="${escAttr(String(Number(item.cantidad) || 1))}" style="flex:1;"></div>
         <div class="panel-field"><label>Precio unitario</label>
           <div style="display:flex;align-items:center;gap:4px;">
             <span style="font-size:16px;font-weight:600;color:var(--text-secondary);">$</span>

@@ -1,11 +1,54 @@
 export class TreeRenderer {
-  constructor(store) {
+  constructor(store, allowedTypes = null) {
     this.store = store;
+    this.allowedTypes = allowedTypes ? new Set(allowedTypes) : null;
     this._expanded = new Set();
+    this._childrenByParent = new Map();
   }
 
-  render(parentId = null, depth = 0, renderRow, sortFn) {
-    const children = this.store.getChildren(parentId);
+  _permitido(item) {
+    return !this.allowedTypes || this.allowedTypes.has(item.type);
+  }
+
+  // Una carpeta solo aparece en la vista si está vacía o contiene algún
+  // elemento del tipo de la vista (directo o en subcarpetas).
+  _carpetaConContenido(item) {
+    return this.store.getChildren(item.id).some(hijo => {
+      if (hijo.type === 'carpeta') return this._carpetaConContenido(hijo);
+      return this._permitido(hijo);
+    });
+  }
+
+  _construirArbol() {
+    const visibles = new Set();
+    for (const item of this.store.items) {
+      if (!this._permitido(item)) continue;
+      if (item.type === 'carpeta' && this.allowedTypes) {
+        const hijos = this.store.getChildren(item.id);
+        if (hijos.length > 0 && !this._carpetaConContenido(item)) continue;
+      }
+      visibles.add(item.id);
+    }
+
+    const childrenByParent = new Map();
+    for (const item of this.store.items) {
+      if (!visibles.has(item.id)) continue;
+      // Un elemento visible cuyo padre está oculto en esta vista se cuelga de
+      // su ancestro visible más cercano (o de la raíz).
+      let parentId = item.parent_id || null;
+      let saltos = 0;
+      while (parentId && !visibles.has(parentId) && saltos++ < 100) {
+        parentId = this.store.getById(parentId)?.parent_id || null;
+      }
+      if (parentId && !visibles.has(parentId)) parentId = null;
+      if (!childrenByParent.has(parentId)) childrenByParent.set(parentId, []);
+      childrenByParent.get(parentId).push(item);
+    }
+    return childrenByParent;
+  }
+
+  _renderNivel(childrenByParent, parentId, depth, renderRow, sortFn) {
+    const children = [...(childrenByParent.get(parentId) || [])];
     if (!children.length) return '';
 
     const sorter = sortFn || ((a, b) => {
@@ -18,16 +61,25 @@ export class TreeRenderer {
     let html = '';
     for (const item of children) {
       const isExpanded = this._expanded.has(item.id);
-      const hasChildren = this.store.getChildren(item.id).length > 0;
+      const hasChildren = (childrenByParent.get(item.id)?.length || 0) > 0;
       html += `
         <div class="tree-node" data-id="${item.id}">
           ${renderRow(item, depth, isExpanded, hasChildren)}
           <div class="tree-children" style="display: ${isExpanded ? 'block' : 'none'}">
-            ${this.render(item.id, depth + 1, renderRow, sortFn)}
+            ${this._renderNivel(childrenByParent, item.id, depth + 1, renderRow, sortFn)}
           </div>
         </div>`;
     }
     return html;
+  }
+
+  render(parentId = null, depth = 0, renderRow, sortFn) {
+    this._childrenByParent = this._construirArbol();
+    return this._renderNivel(this._childrenByParent, parentId, depth, renderRow, sortFn);
+  }
+
+  childCount(id) {
+    return this._childrenByParent.get(id)?.length || 0;
   }
 
   setupToggle(treeEl) {

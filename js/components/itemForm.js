@@ -204,7 +204,7 @@ export class ItemForm {
         tr.className = 'fz-product-row';
         tr.innerHTML = `
           <td><input class="fz-prod-nombre" type="text" placeholder="Producto" style="width:100%;"></td>
-          <td><input class="fz-prod-cantidad" type="number" min="1" value="1" style="width:60px;"></td>
+          <td><input class="fz-prod-cantidad" type="number" min="0.001" step="0.001" value="1" style="width:60px;"></td>
           <td><input class="fz-prod-precio" type="number" step="0.01" min="0" value="0" style="width:90px;"></td>
           <td><button class="btn btn-danger fz-prod-remove" style="padding:2px 8px;font-size:12px;">×</button></td>
         `;
@@ -310,8 +310,9 @@ export class ItemForm {
 
     if (this.currentId) {
       const existing = this.store.getById(this.currentId);
+      const estadoAnterior = existing.estado;
       Object.assign(existing, base, { id: this.currentId });
-      this.store.update(existing);
+      this.store.update(existing, type === 'gasto' ? estadoAnterior : undefined);
     } else {
       const parent = createItem(base);
       if (type === 'gasto' && childrenData.length > 0) {
@@ -325,7 +326,7 @@ export class ItemForm {
           parent_id: parent.id,
           fecha_inicio: parent.fecha_inicio,
           tags: parent.tags,
-          estado: 'pendiente',
+          estado: parent.estado === 'pagado' ? 'pagado' : 'pendiente',
         }));
         this.store.batchAdd([parent, ...children]);
       } else {
