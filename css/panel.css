@@ -1,6 +1,6 @@
 .detail-panel {
   position: fixed;
-  top: calc(var(--nav-height) + var(--telemetry-height, 0px));
+  top: var(--nav-height);
   right: 0;
   bottom: 0;
   width: 420px;

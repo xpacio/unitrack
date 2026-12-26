@@ -1,4 +1,5 @@
 import { escAttr } from './helpers.js';
+import { logEvent } from './logger.js';
 
 export function initAuthUI(auth, app) {
   const loginForm = document.getElementById('auth-login');
@@ -31,9 +32,11 @@ export function initAuthUI(auth, app) {
     const password = document.getElementById('login-password').value;
     try {
       await auth.login(email, password);
+      logEvent('Sesión iniciada.', 'success');
       await app.onAuthenticated();
     } catch (err) {
       loginError.textContent = err.message;
+      logEvent(err.message || 'Error al iniciar sesión', 'error', 'auth-login-error');
     }
   });
 
@@ -45,9 +48,11 @@ export function initAuthUI(auth, app) {
     const password = document.getElementById('register-password').value;
     try {
       await auth.register(email, password, nombre);
+      logEvent('Cuenta creada. Sesión iniciada.', 'success');
       await app.onAuthenticated();
     } catch (err) {
       registerError.textContent = err.message;
+      logEvent(err.message || 'Error al crear cuenta', 'error', 'auth-register-error');
     }
   });
 
@@ -74,6 +79,7 @@ export function initAuthUI(auth, app) {
 
   document.getElementById('btn-logout').addEventListener('click', async () => {
     document.getElementById('modal-user').classList.remove('open');
+    logEvent('Sesión cerrada.', 'info');
     app.store?.destroy();
     localStorage.clear();
     app.store = null;
@@ -126,6 +132,7 @@ export function initAuthUI(auth, app) {
     }
     try {
       await auth.changePassword(newPassword);
+      logEvent('Clave actualizada; inicia sesión de nuevo.', 'success');
       pwModal.classList.remove('open');
       document.getElementById('modal-user').classList.remove('open');
       app.store?.destroy();
@@ -134,6 +141,7 @@ export function initAuthUI(auth, app) {
       app.showAuth();
       alert('Clave cambiada. Inicia sesión con tu nueva clave.');
     } catch (err) {
+      logEvent(err.message || 'Error al cambiar la clave', 'error', 'auth-change-pw-error');
       alert(err.message);
     }
   });
@@ -184,6 +192,7 @@ export function initAuthUI(auth, app) {
       }
     } catch {
       forgotError.textContent = 'Error de conexión';
+      logEvent('Error de conexión al solicitar recuperación de clave.', 'error', 'auth-forgot-error');
       btn.disabled = false;
       btn.textContent = 'Enviar enlace';
     }

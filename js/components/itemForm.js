@@ -1,5 +1,6 @@
 import { createItem } from '../store.js';
 import { esc, escAttr, TYPE_LABELS } from '../helpers.js';
+import { logEvent } from '../logger.js';
 
 export class ItemForm {
   constructor(store, onSave) {
@@ -268,7 +269,7 @@ export class ItemForm {
   submit() {
     const type = this.body.querySelector('#f-type').value;
     const title = this.body.querySelector('#f-title').value.trim();
-    if (!title) { alert('El título es obligatorio'); return; }
+    if (!title) { alert('El título es obligatorio'); logEvent('No se pudo guardar: el título es obligatorio.', 'error', 'item-form-error'); return; }
 
     const selPri = this.body.querySelector('.priority-opt.selected');
     const priority = (type === 'note' || type === 'carpeta' || type === 'ahorro' || type === 'gasto') ? null : parseInt(selPri?.dataset.p || '2');

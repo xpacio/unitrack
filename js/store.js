@@ -1,4 +1,5 @@
-import { todayLocalStr, parseLocalDate, formatDateInput, importeGasto, propioGasto, hijosGasto, montoGastoArbol } from './helpers.js';
+import { todayLocalStr, parseLocalDate, formatDateInput, importeGasto, propioGasto, hijosGasto, montoGastoArbol, TYPE_LABELS } from './helpers.js';
+import { logEvent } from './logger.js';
 import { Persistence } from './persistence.js';
 import { SyncEngine } from './syncEngine.js';
 
@@ -224,6 +225,7 @@ export class Store {
       this._pendingCount = previousPendingCount;
       throw error;
     }
+    logEvent(`${TYPE_LABELS[item.type] || 'Elemento'} agregado: ${item.title}`, 'success');
     this._dispatchStatus();
     this.sync().catch(() => {});
   }
@@ -238,6 +240,11 @@ export class Store {
     }
     this._pendingCount = this._dirtyIds.size + this._pendingDeletes.length;
     this.save();
+    const primero = items[0];
+    const resumen = items.length === 1
+      ? `${TYPE_LABELS[primero?.type] || 'Elemento'} agregado: ${primero?.title || ''}`
+      : `${items.length} elementos agregados${primero?.title ? ` (${primero.title})` : ''}`;
+    logEvent(resumen, 'success');
     this._dispatchStatus();
     this.sync().catch(() => {});
   }
@@ -259,6 +266,7 @@ export class Store {
     this.recalcGastoParent(item.parent_id);
     this._pendingCount = this._dirtyIds.size + this._pendingDeletes.length;
     this.save();
+    logEvent(`${TYPE_LABELS[item.type] || 'Elemento'} actualizado: ${item.title}`, 'success');
     this._dispatchStatus();
     this.sync().catch(() => {});
   }
@@ -285,6 +293,7 @@ export class Store {
     this.recalcGastoParent(newParentId);
     this._pendingCount = this._dirtyIds.size + this._pendingDeletes.length;
     this.save();
+    logEvent(`${TYPE_LABELS[item.type] || 'Elemento'} movido: ${item.title}`, 'success');
     this._dispatchStatus();
     this.sync().catch(() => {});
   }
@@ -303,6 +312,7 @@ export class Store {
     this.recalcGastoParent(parentId, { forzarDerivado: eliminado?.type === 'gasto' });
     this._pendingCount = this._dirtyIds.size + this._pendingDeletes.length;
     this.save();
+    logEvent(`${TYPE_LABELS[eliminado?.type] || 'Elemento'} eliminado: ${eliminado?.title || ''}`, 'success');
     this._dispatchStatus();
     this.sync().catch(() => {});
   }
@@ -529,6 +539,7 @@ export class Store {
 
     this._pendingCount = this._dirtyIds.size + this._pendingDeletes.length;
     this.save();
+    logEvent(`Pago de suscripción registrado: ${item.title}`, 'success');
     this._dispatchStatus();
     this.sync();
 

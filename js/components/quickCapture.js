@@ -1,5 +1,6 @@
 import { createItem } from '../store.js';
 import { parseQuickCapture } from '../quickCaptureParser.js';
+import { logEvent } from '../logger.js';
 
 export function calculateVisualViewportBottomInset(layoutHeight, offsetTop, viewportHeight) {
   return layoutHeight - (offsetTop + viewportHeight);
@@ -115,6 +116,7 @@ export class QuickCapture {
     const result = parseQuickCapture(this.input.value);
     if (!result.ok) {
       this.setFeedback(result.error, true);
+      logEvent(`Captura rápida rechazada: ${result.error}`, 'error', 'quick-capture-error');
       this.input.setAttribute('aria-invalid', 'true');
       this.input.focus();
       return;
@@ -128,6 +130,7 @@ export class QuickCapture {
       this.store.add(createItem(itemData));
     } catch {
       this.setFeedback('No se pudo guardar. Intenta de nuevo.', true);
+      logEvent('No se pudo guardar la captura rápida.', 'error', 'quick-capture-save-error');
       this.input.focus();
       return;
     }

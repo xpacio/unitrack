@@ -38,7 +38,17 @@
 
 body.mode-mobile .nav-btn { display: none; }
 
-body.mode-mobile .brand { font-size: 13px; margin-right: 8px; }
+body.mode-mobile .brand-prompt {
+  max-width: calc(100vw - 150px);
+  margin-right: 2px;
+  gap: 5px;
+}
+
+body.mode-mobile .brand { font-size: 13px; margin-right: 0; }
+
+body.mode-mobile .brand-log { font-size: 10px; }
+
+body.mode-mobile .brand-log-entry:not(:last-child) { display: none; }
 
 body.mode-mobile .btn-icon { width: 40px; height: 40px; }
 
@@ -50,7 +60,7 @@ body.mode-mobile .view-container {
 }
 
 body.mode-mobile .detail-panel {
-  top: calc(var(--nav-height) + var(--telemetry-height, 0px));
+  top: var(--nav-height);
   left: 0;
   right: 0;
   bottom: calc(56px + env(safe-area-inset-bottom, 0px));

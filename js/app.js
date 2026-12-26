@@ -1,14 +1,15 @@
-import { Store } from './store.js?v=5';
+import { Store } from './store.js?v=6';
 import { Auth } from './auth.js';
-import { ItemForm } from './components/itemForm.js';
-import { QuickCapture } from './components/quickCapture.js';
+import { ItemForm } from './components/itemForm.js?v=6';
+import { QuickCapture } from './components/quickCapture.js?v=6';
 import { TaskView } from './views/taskView.js';
 import { NoteView } from './views/noteView.js';
 import { TimelineView } from './views/timelineView.js';
 import { FinanzaView } from './views/finanzaView.js';
 import { esc, escAttr, montoGastoArbol } from './helpers.js';
 import * as clipboard from './clipboard.js';
-import { initAuthUI } from './authUI.js';
+import { initAuthUI } from './authUI.js?v=6';
+import { logEvent } from './logger.js';
 
 const auth = new Auth();
 let store = null;
@@ -21,131 +22,178 @@ let form = null;
 let quickCapture = null;
 let currentView = null;
 const views = {};
-const telemetryConsole = document.getElementById('telemetry-console');
-const telemetryQueue = [];
-const telemetryLineStates = new Map();
-const TELEMETRY_PRESENT_INTERVAL = 1500;
-const TELEMETRY_IDLE_DELAY = 2000;
-const TELEMETRY_EXIT_DURATION = 500;
-let telemetryPresentationTimer = null;
-let lastTelemetryPresentedAt = null;
+const brandLogEl = document.getElementById('brand-log');
+const logListEl = document.getElementById('log-list');
+const logSummaryEl = document.getElementById('log-summary');
+const logOnlyErrorsEl = document.getElementById('log-only-errors');
+const modalLogEl = document.getElementById('modal-log');
+const userErrorBadgeEl = document.getElementById('user-error-badge');
+const btnLogErrorCountEl = document.getElementById('btn-log-error-count');
+const logEntries = [];
+const LOG_LIMIT = 200;
+let lastLogGroup = null;
+let brandLogState = 'idle';
+let brandSuccessTimer = null;
+let lastBrandStatus = { syncing: false, online: navigator.onLine, pendingCount: 0 };
 let lastSyncStartedAttempt = -1;
 let lastSyncFinishedAttempt = -1;
-let lastTelemetryGroup = null;
 
-if (telemetryConsole) telemetryConsole.setAttribute('aria-relevant', 'additions text');
-
-function refreshTelemetryLayout() {
-  if (!telemetryConsole) return;
-  document.documentElement.style.setProperty('--telemetry-height', `${telemetryConsole.offsetHeight}px`);
+function getLogErrorCount() {
+  return logEntries.reduce((total, entry) => total + (entry.type === 'error' ? entry.count : 0), 0);
 }
 
-function removeTelemetryLine(line) {
-  const state = telemetryLineStates.get(line);
-  if (!state) return;
-  clearTimeout(state.idleTimer);
-  clearTimeout(state.exitTimer);
-  clearTimeout(state.shiftTimer);
-  telemetryLineStates.delete(line);
-  if (state.entry.line === line) state.entry.line = null;
-  line.remove();
-  refreshTelemetryLayout();
+function getLogIcon(type) {
+  if (type === 'error') return '✕';
+  if (type === 'success') return '✓';
+  if (type === 'warning') return '!';
+  return '›';
 }
 
-function startTelemetryExit(line, state) {
-  if (state.exiting) return;
-  state.exiting = true;
-  clearTimeout(state.idleTimer);
-  clearTimeout(state.shiftTimer);
-  line.classList.remove('is-shifting');
-  line.classList.add('is-exiting');
-  state.exitTimer = setTimeout(() => removeTelemetryLine(line), TELEMETRY_EXIT_DURATION);
+function formatLogTime(time) {
+  return new Date(time).toLocaleTimeString('es-MX', { hour12: false });
 }
 
-function resetTelemetryIdleTimer(line, state) {
-  clearTimeout(state.idleTimer);
-  if (state.exiting) return;
-  state.idleTimer = setTimeout(() => startTelemetryExit(line, state), TELEMETRY_IDLE_DELAY);
-}
-
-function shiftTelemetryLines(previousPositions) {
-  for (const [line, previousTop] of previousPositions) {
-    const state = telemetryLineStates.get(line);
-    if (!state || state.exiting) continue;
-
-    state.displacements++;
-    resetTelemetryIdleTimer(line, state);
-    if (state.displacements > 5) {
-      startTelemetryExit(line, state);
-      continue;
-    }
-
-    clearTimeout(state.shiftTimer);
-    line.style.setProperty('--telemetry-shift-distance', `${previousTop - line.getBoundingClientRect().top}px`);
-    line.classList.remove('is-shifting');
-    void line.offsetWidth;
-    line.classList.add('is-shifting');
-    state.shiftTimer = setTimeout(() => {
-      line.classList.remove('is-shifting');
-      line.style.removeProperty('--telemetry-shift-distance');
-    }, TELEMETRY_EXIT_DURATION);
-  }
-}
-
-function renderTelemetryEntry(entry) {
+function logEntryText(entry) {
   return entry.count > 1 ? `${entry.message} ×${entry.count}` : entry.message;
 }
 
-function presentTelemetryEntry(entry) {
-  const previousPositions = Array.from(telemetryConsole.children, line => [line, line.getBoundingClientRect().top]);
-  const line = document.createElement('div');
-  line.className = 'telemetry-line';
-  line.textContent = renderTelemetryEntry(entry);
-  entry.line = line;
-  const state = { entry, displacements: 0, idleTimer: null, exitTimer: null, shiftTimer: null, exiting: false };
-  telemetryLineStates.set(line, state);
-  telemetryConsole.prepend(line);
-  shiftTelemetryLines(previousPositions);
-  refreshTelemetryLayout();
-  resetTelemetryIdleTimer(line, state);
+function renderBrandLog() {
+  if (!brandLogEl) return;
+  const recent = logEntries.slice(-2);
+  brandLogEl.innerHTML = recent.map(entry =>
+    `<span class="brand-log-entry brand-log-entry--${entry.type}" title="${escAttr(logEntryText(entry))}">${getLogIcon(entry.type)} ${esc(logEntryText(entry))}</span>`
+  ).join('');
 }
 
-function presentNextTelemetryLine() {
-  if (!telemetryConsole || telemetryPresentationTimer !== null || telemetryQueue.length === 0) return;
-  const elapsed = lastTelemetryPresentedAt === null ? TELEMETRY_PRESENT_INTERVAL : Date.now() - lastTelemetryPresentedAt;
-  const delay = lastTelemetryPresentedAt === null ? 0 : Math.max(0, TELEMETRY_PRESENT_INTERVAL - elapsed);
-  telemetryPresentationTimer = setTimeout(() => {
-    telemetryPresentationTimer = null;
-    const entry = telemetryQueue.shift();
-    presentTelemetryEntry(entry);
-    lastTelemetryPresentedAt = Date.now();
-    presentNextTelemetryLine();
-  }, delay);
+function renderLogIndicators() {
+  const errors = getLogErrorCount();
+  if (userErrorBadgeEl) {
+    userErrorBadgeEl.textContent = errors > 99 ? '99+' : String(errors);
+    userErrorBadgeEl.classList.toggle('hidden', errors === 0);
+  }
+  if (btnLogErrorCountEl) {
+    btnLogErrorCountEl.textContent = errors > 99 ? '99+' : String(errors);
+    btnLogErrorCountEl.classList.toggle('hidden', errors === 0);
+  }
+  const userBtn = document.getElementById('btn-user');
+  if (userBtn) {
+    userBtn.title = errors > 0
+      ? `Usuario (${errors} error${errors !== 1 ? 'es' : ''} en el log)`
+      : 'Usuario';
+  }
+  if (logSummaryEl) {
+    const total = logEntries.reduce((sum, entry) => sum + entry.count, 0);
+    logSummaryEl.textContent = `${total} evento${total !== 1 ? 's' : ''} · ${errors} error${errors !== 1 ? 'es' : ''}`;
+  }
 }
 
-function addTelemetryLine(message, groupKey = null) {
-  if (!telemetryConsole) return;
+function renderLogList() {
+  if (!logListEl) return;
+  const onlyErrors = !!logOnlyErrorsEl?.checked;
+  const visible = [...logEntries].reverse().filter(entry => !onlyErrors || entry.type === 'error');
+  if (!visible.length) {
+    logListEl.innerHTML = `<div class="log-empty">${onlyErrors ? 'Sin errores registrados.' : 'Aún no hay actividad registrada.'}</div>`;
+    return;
+  }
+  logListEl.innerHTML = visible.map(entry => `
+    <div class="log-row log-row--${entry.type}">
+      <span class="log-time">${formatLogTime(entry.time)}</span>
+      <span class="log-icon" aria-hidden="true">${getLogIcon(entry.type)}</span>
+      <span class="log-message">${esc(logEntryText(entry))}</span>
+    </div>`).join('');
+}
 
-  if (groupKey && lastTelemetryGroup?.key === groupKey) {
-    const groupedEntry = lastTelemetryGroup.entry;
-    const isPending = telemetryQueue.includes(groupedEntry);
-    const isVisible = groupedEntry.line?.parentElement === telemetryConsole;
-    const groupedState = isVisible ? telemetryLineStates.get(groupedEntry.line) : null;
-    if (isPending || (isVisible && !groupedState?.exiting)) {
-      groupedEntry.count++;
-      if (isVisible) {
-        groupedEntry.line.textContent = renderTelemetryEntry(groupedEntry);
-        resetTelemetryIdleTimer(groupedEntry.line, groupedState);
-      }
+function renderLogUI() {
+  renderBrandLog();
+  renderLogIndicators();
+  renderLogList();
+}
+
+function showBrandSuccess() {
+  clearTimeout(brandSuccessTimer);
+  brandLogState = 'success';
+  updateBrandStatus(lastBrandStatus);
+  brandSuccessTimer = setTimeout(() => {
+    brandSuccessTimer = null;
+    if (brandLogState === 'success') brandLogState = 'idle';
+    updateBrandStatus(lastBrandStatus);
+  }, 1600);
+}
+
+function showBrandError() {
+  clearTimeout(brandSuccessTimer);
+  brandSuccessTimer = null;
+  brandLogState = 'error';
+  updateBrandStatus(lastBrandStatus);
+}
+
+function resetBrandLogState() {
+  clearTimeout(brandSuccessTimer);
+  brandSuccessTimer = null;
+  brandLogState = 'idle';
+  updateBrandStatus(lastBrandStatus);
+}
+
+function addLog(message, type = 'info', groupKey = null) {
+  if (!message) return;
+  const normalizedType = ['success', 'error', 'warning'].includes(type) ? type : 'info';
+  if (groupKey && lastLogGroup?.key === groupKey) {
+    const grouped = lastLogGroup.entry;
+    if (grouped.type === normalizedType && grouped.message === message) {
+      grouped.count++;
+      grouped.time = Date.now();
+      if (normalizedType === 'error') showBrandError();
+      else if (normalizedType === 'success') showBrandSuccess();
+      renderLogUI();
       return;
     }
   }
-
-  const entry = { message, groupKey, count: 1, line: null };
-  telemetryQueue.push(entry);
-  lastTelemetryGroup = groupKey ? { key: groupKey, entry } : null;
-  presentNextTelemetryLine();
+  const entry = { time: Date.now(), message, type: normalizedType, groupKey, count: 1 };
+  logEntries.push(entry);
+  if (logEntries.length > LOG_LIMIT) logEntries.splice(0, logEntries.length - LOG_LIMIT);
+  lastLogGroup = groupKey ? { key: groupKey, entry } : null;
+  if (normalizedType === 'error') showBrandError();
+  else if (normalizedType === 'success') showBrandSuccess();
+  renderLogUI();
 }
+
+function clearLog() {
+  logEntries.length = 0;
+  lastLogGroup = null;
+  resetBrandLogState();
+  renderLogUI();
+}
+
+function setupLogUI() {
+  renderLogUI();
+  document.getElementById('btn-open-log')?.addEventListener('click', () => {
+    document.getElementById('modal-user')?.classList.remove('open');
+    modalLogEl?.classList.add('open');
+    renderLogUI();
+  });
+  document.getElementById('modal-log-close')?.addEventListener('click', () => {
+    modalLogEl?.classList.remove('open');
+  });
+  modalLogEl?.addEventListener('click', (event) => {
+    if (event.target === modalLogEl) modalLogEl.classList.remove('open');
+  });
+  logOnlyErrorsEl?.addEventListener('change', renderLogList);
+  document.getElementById('btn-log-clear')?.addEventListener('click', clearLog);
+}
+
+window.addEventListener('app-log', (event) => {
+  const { message, type, groupKey } = event.detail || {};
+  addLog(message, type, groupKey);
+});
+
+window.addEventListener('error', (event) => {
+  if (event.message) addLog(`Error inesperado: ${event.message}`, 'error', 'unexpected-error');
+});
+
+window.addEventListener('unhandledrejection', (event) => {
+  const reason = event.reason?.message || event.reason || 'promesa rechazada';
+  addLog(`Error inesperado: ${reason}`, 'error', 'unhandled-rejection');
+});
 
 function shouldAnnounceSyncResult(status) {
   if (status.syncAuto && status.syncResult === 'success' && status.pendingCount === 0) return false;
@@ -153,13 +201,10 @@ function shouldAnnounceSyncResult(status) {
 }
 
 window.addEventListener('local-save-status-changed', (event) => {
-  const messages = {
-    saving: 'Guardando cambios…',
-    success: 'Cambios guardados en este dispositivo.',
-    error: 'Error al guardar en este dispositivo.',
-  };
-  const message = messages[event.detail?.state];
-  if (message) addTelemetryLine(message, event.detail?.state === 'error' ? 'local-save-error' : null);
+  const state = event.detail?.state;
+  if (state === 'saving') addLog('Guardando cambios…', 'info');
+  else if (state === 'success') addLog('Cambios guardados en este dispositivo.', 'success');
+  else if (state === 'error') addLog('Error al guardar en este dispositivo.', 'error', 'local-save-error');
 });
 
 window.addEventListener('sync-status-changed', (event) => {
@@ -168,18 +213,20 @@ window.addEventListener('sync-status-changed', (event) => {
 
   if (status.syncing && status.syncAttempt !== lastSyncStartedAttempt) {
     lastSyncStartedAttempt = status.syncAttempt;
-    if (status.syncRelevant && !status.syncAuto) addTelemetryLine('Sincronizando…');
+    if (status.syncRelevant && !status.syncAuto) addLog('Sincronizando…', 'info');
   }
 
   if (!status.syncing && status.syncResult && status.syncAttempt !== lastSyncFinishedAttempt) {
     lastSyncFinishedAttempt = status.syncAttempt;
     const shouldAnnounce = shouldAnnounceSyncResult(status);
     if (shouldAnnounce) {
-      if (status.syncResult === 'success' && status.pendingCount > 0) addTelemetryLine('Sincronización parcial; quedan cambios pendientes.');
-      else if (status.syncResult === 'success') addTelemetryLine('Cambios sincronizados.');
-      else if (status.syncResult === 'error') addTelemetryLine('Error al sincronizar; inténtalo de nuevo.', 'sync-error');
-      else if (status.syncResult === 'offline' && status.pendingCount > 0) addTelemetryLine('Sin conexión; cambios pendientes.');
-      else if (status.syncResult === 'offline' && status.syncInitial) addTelemetryLine('Sin conexión; no se completó la sincronización inicial.');
+      if (status.syncResult === 'success' && status.pendingCount > 0) addLog('Sincronización parcial; quedan cambios pendientes.', 'warning', 'sync-partial');
+      else if (status.syncResult === 'success') addLog('Cambios sincronizados.', 'success');
+      else if (status.syncResult === 'error') addLog('Error al sincronizar; inténtalo de nuevo.', 'error', 'sync-error');
+      else if (status.syncResult === 'offline' && status.pendingCount > 0) addLog('Sin conexión; cambios pendientes.', 'warning', 'sync-offline');
+      else if (status.syncResult === 'offline' && status.syncInitial) addLog('Sin conexión; no se completó la sincronización inicial.', 'warning', 'sync-offline');
+    } else if (status.syncResult === 'success' && brandLogState === 'error') {
+      showBrandSuccess();
     }
   }
 
@@ -187,9 +234,9 @@ window.addEventListener('sync-status-changed', (event) => {
 });
 
 async function initApp() {
-  addTelemetryLine('Preparando datos locales…');
+  logEvent('Preparando datos locales…', 'info');
   store = new Store({ noSeed: true, getCsrfToken: () => auth.getCsrfToken() });
-  addTelemetryLine('Espacio local listo.');
+  logEvent('Espacio local listo.', 'success');
   clipboard.init(store);
   form = new ItemForm(store, onSave);
   quickCapture = new QuickCapture(store, onSave);
@@ -433,26 +480,35 @@ function showTagResults(tag) {
 }
 
 function updateBrandStatus(status) {
+  if (!status) status = lastBrandStatus;
+  lastBrandStatus = status;
   const brand = document.getElementById('brand');
   const badge = document.getElementById('brand-badge');
   if (!brand) return;
 
   brand.className = 'brand';
-  badge?.classList.add('hidden');
+  if (badge) badge.classList.add('hidden');
 
-  if (status.syncing) {
+  if (brandLogState === 'error') {
+    brand.classList.add('brand-error');
+  } else if (brandLogState === 'success') {
+    brand.classList.add('brand-success');
+  } else if (status.syncing) {
     brand.classList.add('status-syncing');
   } else if (!status.online) {
     brand.classList.add('status-offline');
-  } else if (status.pendingCount > 0) {
+  }
+
+  if (badge && status.pendingCount > 0) {
     badge.textContent = status.pendingCount;
     badge.classList.remove('hidden');
   }
 
-  const title = status.syncing ? 'Sincronizando…'
+  let title = status.syncing ? 'Sincronizando…'
     : !status.online ? 'Sin conexión'
     : status.pendingCount > 0 ? `${status.pendingCount} cambio${status.pendingCount !== 1 ? 's' : ''} pendiente${status.pendingCount !== 1 ? 's' : ''}`
     : 'Todo sincronizado';
+  if (brandLogState === 'error') title = `Error reciente · ${title}`;
   brand.title = title;
 }
 
@@ -637,6 +693,7 @@ async function handleResetToken(token) {
 }
 
 document.addEventListener('DOMContentLoaded', async () => {
+  setupLogUI();
   const params = new URLSearchParams(window.location.search);
   const resetToken = params.get('reset_token');
 

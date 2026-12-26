@@ -17,6 +17,11 @@
   --success-light: #e0faf7;
   --warning: #f4a261;
   --warning-light: #fff3e6;
+  --brand-success: #65a30d;
+  --brand-success-dark: #3f6212;
+  --brand-error: #ca8a04;
+  --brand-error-dark: #713f12;
+  --brand-error-light: #fefce8;
   --priority-1: #ef233c;
   --priority-1-bg: #ffe5e8;
   --priority-2: #f4a261;
