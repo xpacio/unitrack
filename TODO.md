@@ -17,7 +17,7 @@ monto NUMERIC NOT NULL DEFAULT 0
 periodicidad TEXT DEFAULT NULL        -- 'mensual', 'bimestral'
 meta NUMERIC NOT NULL DEFAULT 0
 acumulado NUMERIC NOT NULL DEFAULT 0
-cantidad INTEGER NOT NULL DEFAULT 1
+cantidad NUMERIC(12,3) NOT NULL DEFAULT 1
 precio_unitario NUMERIC NOT NULL DEFAULT 0
 ```
 

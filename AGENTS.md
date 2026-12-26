@@ -14,6 +14,7 @@ Las convenciones globales de OpenCode aplican; este archivo agrega únicamente e
 ## Datos y configuración
 
 - `migration.sql` modifica `items` para asociarla con `users` y crea `items_finanza`; no es el esquema inicial completo, pues presupone que `items` ya existe.
+- `items_finanza.cantidad` es `NUMERIC(12,3)`: acepta cantidades decimales hasta 3 decimales. `api/sync.php` valida cantidad numérica entre `0.001` y `999999999.999` con máximo 3 decimales y la devuelve como número; el upsert de `items_finanza` solo se aplica si el item pertenece al usuario autenticado.
 - El esquema y las instrucciones de setup del `README.md` están desactualizados frente a la migración. Verifica el SQL y el código actuales antes de documentar setup o asumir el modelo.
 - `api/config.php` está excluido de Git; `api/config.example.php` es la plantilla. No expongas ni agregues credenciales reales al repositorio.
 - No trates el modelo de dominio como inmutable: confirma los cambios vigentes antes de modificar tablas, campos o su significado.

@@ -24,6 +24,9 @@ CREATE TABLE IF NOT EXISTS items_finanza (
   periodicidad VARCHAR(20) DEFAULT NULL,
   meta DECIMAL(12,2) NOT NULL DEFAULT 0,
   acumulado DECIMAL(12,2) NOT NULL DEFAULT 0,
-  cantidad INTEGER NOT NULL DEFAULT 1,
+  cantidad NUMERIC(12,3) NOT NULL DEFAULT 1,
   precio_unitario DECIMAL(12,2) NOT NULL DEFAULT 0
 );
+
+-- Soporte de cantidades decimales (3 decimales) en bases ya existentes.
+ALTER TABLE items_finanza ALTER COLUMN cantidad TYPE NUMERIC(12,3);

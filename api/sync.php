@@ -22,7 +22,12 @@ function validateItem(array $item): ?string {
   if (isset($item['meta']) && !is_numeric($item['meta'])) return 'meta debe ser numérico';
   if (isset($item['acumulado']) && !is_numeric($item['acumulado'])) return 'acumulado debe ser numérico';
   if (isset($item['tags']) && !is_array($item['tags'])) return 'tags debe ser un array';
-  if (isset($item['cantidad']) && !is_int($item['cantidad']) && !is_numeric($item['cantidad'])) return 'cantidad debe ser numérico';
+  if (isset($item['cantidad'])) {
+    $cantidad = is_numeric($item['cantidad']) ? (float) $item['cantidad'] : NAN;
+    if (!is_finite($cantidad) || $cantidad < 0.001 || $cantidad > 999999999.999 || abs(round($cantidad, 3) - $cantidad) > 1e-9) {
+      return 'cantidad debe ser numérica, mayor o igual a 0.001, máximo 3 decimales y menor a 1000000000';
+    }
+  }
   if (isset($item['precio_unitario']) && !is_numeric($item['precio_unitario'])) return 'precio_unitario debe ser numérico';
   return null;
 }
@@ -74,10 +79,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                       precio_unitario = EXCLUDED.precio_unitario";
 
     $deleteSql = "DELETE FROM items WHERE id = :id AND user_id = :user_id";
+    $ownerSql = "SELECT 1 FROM items WHERE id = :id AND user_id = :user_id";
 
     $stmt = $pdo->prepare($insertSql);
     $fiStmt = $pdo->prepare($fiInsertSql);
     $deleteStmt = $pdo->prepare($deleteSql);
+    $ownerStmt = $pdo->prepare($ownerSql);
 
     foreach ($body['items'] as $item) {
       if (isset($item['_delete']) && $item['_delete'] === true) {
@@ -114,15 +121,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         ]);
 
         if (in_array($item['type'] ?? '', $finanzaTypes, true)) {
-          $fiStmt->execute([
-            'id' => $item['id'],
-            'monto' => $item['monto'] ?? 0,
-            'periodicidad' => $item['periodicidad'] ?? null,
-            'meta' => $item['meta'] ?? 0,
-            'acumulado' => $item['acumulado'] ?? 0,
-            'cantidad' => $item['cantidad'] ?? 1,
-            'precio_unitario' => $item['precio_unitario'] ?? 0,
-          ]);
+          $ownerStmt->execute(['id' => $item['id'], 'user_id' => $userId]);
+          if ($ownerStmt->fetchColumn()) {
+            $fiStmt->execute([
+              'id' => $item['id'],
+              'monto' => $item['monto'] ?? 0,
+              'periodicidad' => $item['periodicidad'] ?? null,
+              'meta' => $item['meta'] ?? 0,
+              'acumulado' => $item['acumulado'] ?? 0,
+              'cantidad' => $item['cantidad'] ?? 1,
+              'precio_unitario' => $item['precio_unitario'] ?? 0,
+            ]);
+          }
         }
       }
     }
@@ -199,7 +209,7 @@ function formatItem($row) {
     'periodicidad' => $periodicidad,
     'meta' => $meta,
     'acumulado' => $acumulado,
-    'cantidad' => $row['fi_cantidad'] !== null ? (int) $row['fi_cantidad'] : 1,
+    'cantidad' => $row['fi_cantidad'] !== null ? (float) $row['fi_cantidad'] : 1,
     'precio_unitario' => $row['fi_precio_unitario'] !== null ? (float) $row['fi_precio_unitario'] : 0,
     'created' => (int) $row['created'],
     'updated' => (int) $row['updated'],
