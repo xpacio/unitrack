@@ -103,7 +103,7 @@ body.mode-mobile .tl-day { padding-left: 36px; }
 body.mode-mobile .tl-day-marker { left: 4px; width: 16px; height: 16px; }
 
 .quick-capture-fab,
-.quick-capture-panel { display: none; }
+.quick-capture-panel { display: none !important; }
 
 body.mode-mobile .quick-capture-fab {
   position: fixed;

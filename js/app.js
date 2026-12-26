@@ -317,12 +317,18 @@ async function initApp() {
   currentView.render();
 }
 
+function hideBootScreen() {
+  document.getElementById('boot-screen')?.classList.add('hidden');
+}
+
 function showApp() {
+  hideBootScreen();
   document.getElementById('view-auth').classList.add('hidden');
   document.getElementById('app').classList.remove('hidden');
 }
 
 function showAuth() {
+  hideBootScreen();
   clearSearchSession();
   document.getElementById('app').classList.add('hidden');
   document.getElementById('view-auth').classList.remove('hidden');
@@ -330,6 +336,7 @@ function showAuth() {
 }
 
 function showResetPw() {
+  hideBootScreen();
   document.getElementById('app').classList.add('hidden');
   document.getElementById('view-auth').classList.add('hidden');
   document.getElementById('view-reset-pw').classList.remove('hidden');

@@ -3,6 +3,41 @@
 #view-reset-pw.hidden { display: none; }
 #forgot-ok.hidden { display: none; }
 
+#boot-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg);
+}
+#boot-screen.hidden { display: none; }
+.boot-ribbon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px 32px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.boot-brand {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.4px;
+  color: var(--primary);
+  animation: boot-brand-pulse 1.2s ease-in-out infinite;
+}
+@keyframes boot-brand-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .boot-brand { animation: none; }
+}
+
 .landing {
   display: flex;
   flex-direction: column;
