@@ -362,7 +362,7 @@ async function initApp() {
       if (!data) return;
       const viewMap = {
         task: 'tasks', note: 'notes', event: 'timeline',
-        suscripcion: 'finanzas', gasto: 'finanzas', ahorro: 'finanzas'
+        suscripcion: 'finanzas', gasto: 'finanzas', ahorro: 'finanzas', inversion: 'finanzas'
       };
       const view = viewMap[data.type] || 'tasks';
       const targetView = await switchView(view);
@@ -536,9 +536,9 @@ function renderSearchResults(q) {
 
   const typeLabels = {
     task: 'Tareas', note: 'Notas', event: 'Eventos',
-    suscripcion: 'Suscripciones', gasto: 'Gastos', ahorro: 'Ahorros'
+    suscripcion: 'Suscripciones', gasto: 'Gastos', ahorro: 'Ahorros', inversion: 'Inversiones'
   };
-  const typeOrder = ['task', 'note', 'event', 'suscripcion', 'gasto', 'ahorro'];
+  const typeOrder = ['task', 'note', 'event', 'suscripcion', 'gasto', 'ahorro', 'inversion'];
 
   const grouped = {};
   for (const item of results) {
@@ -592,7 +592,7 @@ function renderSearchResults(q) {
 
       const viewMap = {
         task: 'tasks', note: 'notes', event: 'timeline',
-        suscripcion: 'finanzas', gasto: 'finanzas', ahorro: 'finanzas'
+        suscripcion: 'finanzas', gasto: 'finanzas', ahorro: 'finanzas', inversion: 'finanzas'
       };
       const view = viewMap[item.type] || 'tasks';
 

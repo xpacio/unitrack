@@ -1,6 +1,6 @@
 # UniTrack — pendientes y plan de trabajo
 
-Actualizado: 2026-12-26. Base: `e7146b9 feat(ui): pantalla de carga inicial y ocultar botón de captura rápida` (pusheado y desplegado).
+Actualizado: 2026-12-26. Base del plan: `e7146b9 feat(ui): pantalla de carga inicial y ocultar botón de captura rápida`; últimos commits: `2c70a95` (tags), `6330176` (carga diferida), `e745729` (archivo). Estado: los 4 puntos están implementados.
 
 Este archivo conserva el análisis y las decisiones propuestas para no depender del historial de la conversación. Cuando se implemente un punto, mover el resultado a `AGENTS.md` y marcar aquí lo que siga pendiente.
 
@@ -71,16 +71,19 @@ Este archivo conserva el análisis y las decisiones propuestas para no depender 
 - Si se quiere archivar también notas/eventos, extender `esElementoArchivado()` y pasar el filtro a `NoteView`/`TimelineView`.
 - Confirmar si el usuario prefiere otra fecha de referencia (p. ej. fecha de finalización) o 90 días fijos en lugar de 3 meses calendario.
 
-## 4. Sección de inversión
+## 4. Sección de inversión — RESUELTO (2026-12-26)
 
-### Alcance y restricción técnica
+### Resultado implementado
 
-- No es solo UI: `api/sync.php` acepta solo `VALID_TYPES = ['task','note','event','carpeta','suscripcion','gasto','ahorro']`; los datos financieros se guardan en `items_finanza` (`monto DECIMAL(12,2)`, `periodicidad`, `meta`, `acumulado`, `cantidad NUMERIC(12,3)`, `precio_unitario`).
-- Para no romper el sync offline, el MVP más simple es reutilizar `items` + `items_finanza`:
-  - Inversión: tipo `inversion`.
-  - Aportes/retiros y valoraciones: ítems hijos con `parent_id` de la inversión, `monto` en `items_finanza`, `fecha_inicio` como fecha del movimiento/valoración y un campo existente (p. ej. `periodicidad`) o tipos separados para distinguir aporte/retiro/valoración.
-  - Agregar los tipos nuevos a `VALID_TYPES` y `$finanzaTypes` en `api/sync.php`; sin tabla nueva para el MVP. Actualizar `Store`/búsqueda para no mezclar registros internos con resultados normales.
-- Alternativa más estructurada (más costo): tablas nuevas `inversiones`, `inversion_movimientos`, `inversion_valoraciones` y extender el contrato de sync. Posponer salvo que se requiera historial masivo o consultas SQL.
+- Ubicación: bloque/sección `Inversiones` dentro de `FinanzaView` (sin nuevo tab). Alta con `+ Nueva inversión` en el panel de detalle; acciones `+ Aporte`, `− Retiro`, `↻ Valor`, editar y eliminar; cada inversión muestra valor actual, capital neto, ganancia, rendimiento, tasa diaria y proyecciones, con historial de valoraciones y movimientos.
+- Datos: sin migración. `inversion` (monto = valor actual) con hijos `inversion_movimiento` (`estado` `aporte`/`retiro`, `monto`, `fecha_inicio`) e `inversion_valoracion` (`monto`, una por fecha con upsert). `api/sync.php` agrega los tipos a `VALID_TYPES`, `aporte`/`retiro` a `VALID_ESTADOS` y los tres a `$finanzaTypes`. Los hijos internos se excluyen de `Store.search()`.
+- `Store.crearInversion()` crea valoración inicial y aporte inicial si el capital es mayor a 0. `registrarMovimientoInversion()` ajusta el valor actual y valida que el retiro no supere ese valor. `actualizarValorInversion()` actualiza el valor actual y hace upsert de la valoración de la fecha. Los movimientos no crean valoración por sí solos; la siguiente actualización de valor la registra.
+- `calcularMetricasInversion()` en `helpers.js`: capital neto = aportes − retiros; ganancia = valor actual − capital neto; rendimiento simple = ganancia / capital neto; tasa diaria por TWR encadenando valoraciones y flujos netos (sin contar aportes/retiros como rendimiento); proyección compuesta a 30/90/365 días con tasa constante. Sin al menos dos fechas de valoración la tasa y las proyecciones se muestran `—`.
+- Verificado con `node --input-type=module --check`, `php -l api/sync.php` y prueba Node `/tmp/test_unitrack_inversion.mjs` (`INVERSION_OK`: métricas con aportes/retiros, TWR, proyecciones, métodos Store, búsqueda sin hijos internos y validación de retiro).
+
+### Análisis previo (histórico)
+
+- `api/sync.php` solo aceptaba `['task','note','event','carpeta','suscripcion','gasto','ahorro']`; los datos financieros se guardan en `items_finanza` (`monto DECIMAL(12,2)`, `periodicidad`, `meta`, `acumulado`, `cantidad NUMERIC(12,3)`, `precio_unitario`). Se optó por reutilizar `items` + `items_finanza` con tipos nuevos, sin tablas adicionales.
 
 ### Métricas propuestas
 
@@ -92,11 +95,12 @@ Este archivo conserva el análisis y las decisiones propuestas para no depender 
 - Proyección compuesta: `valor_futuro = valor_actual × (1 + tasa_diaria)^días`. Mostrar supuesto y permitir 30/90/365 días.
 - Separar siempre aportes/retiros del rendimiento: si se suman al rendimiento, la tasa se distorsiona.
 
-### Decisiones por confirmar al implementar
+### Decisiones tomadas
 
-- Ubicación: bloque/sección dentro de Finanzas (recomendado para no sumar otro tab) o quinto elemento de navegación.
-- Frecuencia de valoración: una por día (recomendado para tasa diaria) o cada actualización del usuario.
-- Si la valoración inicial se registra automáticamente al crear la inversión y si un aporte/retiro también actualiza el valor actual o solo el capital.
+- Ubicación: bloque/sección dentro de Finanzas (sin nuevo tab).
+- Frecuencia de valoración: una por día (upsert por fecha).
+- La valoración inicial y el aporte inicial se registran al crear la inversión (este último si el capital es mayor a 0). Un aporte o retiro actualiza el valor actual; la siguiente actualización de valor registra la valoración del día.
+- Alternativa no implementada: tablas propias `inversiones`, `inversion_movimientos`, `inversion_valoraciones`; pospuesta salvo que se requiera historial masivo o consultas SQL.
 
 ## Registro de avances
 
@@ -104,3 +108,4 @@ Este archivo conserva el análisis y las decisiones propuestas para no depender 
 - 2026-12-26: resuelto el punto 1 (bug de tags): `#tag-results` movido dentro de `#app` y mapeo de tipos a su vista real, incluido Finanzas.
 - 2026-12-26: resuelto el punto 2: carga diferida de Notas/Timeline/Finanzas/ItemForm, switchView asíncrono con token de carrera, y loader de boot de 4 pasos ligado a eventos reales.
 - 2026-12-26: resuelto el punto 3: archivo calculado de tareas completadas con más de 3 meses; ocultas del árbol, buscables y marcadas como `Archivado` en búsqueda/tags/detalle.
+- 2026-12-26: resuelto el punto 4: sección de inversiones dentro de Finanzas con alta, aportes, retiros, actualización de valor, historial, proyección y tasa diaria TWR; sync actualizado sin migración.

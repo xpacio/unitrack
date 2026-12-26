@@ -165,6 +165,7 @@ export function renderTaskStateButtons(estado, opts = {}) {
 export const TYPE_LABELS = {
   task: 'Tarea', note: 'Nota', event: 'Evento',
   suscripcion: 'Suscripción', gasto: 'Gasto', ahorro: 'Ahorro', carpeta: 'Carpeta',
+  inversion: 'Inversión', inversion_movimiento: 'Movimiento de inversión', inversion_valoracion: 'Valoración',
 };
 
 const _icons = {
@@ -176,6 +177,7 @@ const _icons = {
   suscripcion: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 21h-6.5a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v3" /><path d="M16 3v4" /><path d="M8 3v4" /><path d="M4 11h12" /><path d="M20 14l2 2h-3" /><path d="M20 18l2 -2" /><path d="M19 16a3 3 0 1 0 2 5.236" /></svg>',
   carpeta: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2v11z"/></svg>',
   'carpeta-open': '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19a2 2 0 0 1 -2 -2v-10a2 2 0 0 1 2 -2h4l3 3h7a2 2 0 0 1 2 2v1"/><path d="M17 22h-10a2 2 0 0 1 -2 -2v-4l-1 -6h16l-1.333 4h-2.667a3 3 0 0 0 -3 3v2a3 3 0 0 0 3 3z"/></svg>',
+  inversion: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14c0 1.657 2.686 3 6 3s6 -1.343 6 -3s-2.686 -3 -6 -3s-6 1.343 -6 3" /><path d="M9 14v4c0 1.656 2.686 3 6 3s6 -1.344 6 -3v-4" /><path d="M3 6c0 1.072 1.144 2.062 3 2.598s4.144 .536 6 0c1.856 -.536 3 -1.526 3 -2.598c0 -1.072 -1.144 -2.062 -3 -2.598s-4.144 -.536 -6 0c-1.856 .536 -3 1.526 -3 2.598" /><path d="M3 6v10c0 .888 .772 1.45 2 2" /><path d="M3 11c0 .888 .772 1.45 2 2" /></svg>',
 };
 
 export function getTypeIcon(type) {
@@ -184,4 +186,108 @@ export function getTypeIcon(type) {
 
 export function getFolderIcon(isExpanded = false) {
   return isExpanded ? _icons['carpeta-open'] : _icons.carpeta;
+}
+
+function _fechaCorta(value) {
+  const raw = typeof value === 'string' ? value : '';
+  return /^\d{4}-\d{2}-\d{2}/.test(raw) ? raw.slice(0, 10) : '';
+}
+
+function _diasEntreFechas(desde, hasta) {
+  const a = parseLocalDate(desde);
+  const b = parseLocalDate(hasta);
+  if (Number.isNaN(a.getTime()) || Number.isNaN(b.getTime())) return 0;
+  return Math.round((b - a) / 86400000);
+}
+
+// Métricas de una inversión: capital neto (aportes - retiros), ganancia no
+// realizada, rendimiento simple y tasa diaria estimada por TWR encadenando
+// valoraciones ajustadas por flujos (los aportes/retiros no son rendimiento).
+export function calcularMetricasInversion(inversion, movimientos = [], valoraciones = []) {
+  const movs = (movimientos || []).map(m => {
+    const fecha = _fechaCorta(m?.fecha_inicio);
+    const monto = Math.abs(Number(m?.monto) || 0);
+    return {
+      id: m?.id || '',
+      fecha,
+      monto,
+      tipo: m?.estado === 'retiro' ? 'retiro' : 'aporte',
+      ts: Number(m?.updated) || Number(m?.created) || 0,
+    };
+  }).filter(m => m.monto > 0).sort((a, b) => a.fecha.localeCompare(b.fecha));
+
+  const porFecha = new Map();
+  for (const v of valoraciones || []) {
+    const fecha = _fechaCorta(v?.fecha_inicio);
+    const valor = Number(v?.monto);
+    if (!fecha || !Number.isFinite(valor) || valor < 0) continue;
+    const updated = Number(v?.updated) || 0;
+    const prev = porFecha.get(fecha);
+    if (!prev || updated >= prev.updated) porFecha.set(fecha, { fecha, valor, updated });
+  }
+  const serieBase = [...porFecha.values()].sort((a, b) => a.fecha.localeCompare(b.fecha));
+
+  const capitalNeto = movs.reduce((total, m) => total + (m.tipo === 'retiro' ? -m.monto : m.monto), 0);
+  const montoInversion = Number(inversion?.monto);
+  const valorActual = Number.isFinite(montoInversion)
+    ? montoInversion
+    : (serieBase[serieBase.length - 1]?.valor || 0);
+  const ganancia = valorActual - capitalNeto;
+  const rendimientoPct = capitalNeto > 0 ? (ganancia / capitalNeto) * 100 : null;
+
+  let factorAcumulado = 1;
+  let diasAnalizados = 0;
+  for (let i = 1; i < serieBase.length; i++) {
+    const anterior = serieBase[i - 1];
+    const actual = serieBase[i];
+    const dias = _diasEntreFechas(anterior.fecha, actual.fecha);
+    if (dias <= 0 || anterior.valor <= 0) continue;
+    const flujoNeto = movs
+      .filter(m => m.fecha && (
+        (m.fecha > anterior.fecha && m.fecha < actual.fecha) ||
+        (m.fecha === anterior.fecha && m.ts > anterior.updated) ||
+        (m.fecha === actual.fecha && m.ts <= actual.updated)
+      ))
+      .reduce((total, m) => total + (m.tipo === 'retiro' ? -m.monto : m.monto), 0);
+    const rendimientoPeriodo = (actual.valor - anterior.valor - flujoNeto) / anterior.valor;
+    factorAcumulado *= Math.max(0, 1 + rendimientoPeriodo);
+    diasAnalizados += dias;
+  }
+
+  let tasaDiaria = null;
+  if (diasAnalizados > 0 && factorAcumulado > 0) {
+    tasaDiaria = Math.pow(factorAcumulado, 1 / diasAnalizados) - 1;
+    if (!Number.isFinite(tasaDiaria)) tasaDiaria = null;
+  } else if (diasAnalizados > 0 && factorAcumulado === 0) {
+    tasaDiaria = -1;
+  }
+
+  const proyecciones = { 30: null, 90: null, 365: null };
+  if (tasaDiaria !== null) {
+    for (const dias of [30, 90, 365]) {
+      const factor = 1 + tasaDiaria;
+      proyecciones[dias] = factor <= 0 ? 0 : valorActual * Math.pow(factor, dias);
+    }
+  }
+
+  const serie = serieBase.map((v, idx) => {
+    const anterior = serieBase[idx - 1];
+    const variacion = anterior ? v.valor - anterior.valor : null;
+    const variacionPct = anterior && anterior.valor > 0
+      ? ((v.valor - anterior.valor) / anterior.valor) * 100
+      : null;
+    return { fecha: v.fecha, valor: v.valor, variacion, variacionPct };
+  });
+
+  return {
+    valorActual: redondear(valorActual),
+    capitalNeto: redondear(capitalNeto),
+    ganancia: redondear(ganancia),
+    rendimientoPct: rendimientoPct === null ? null : Number(rendimientoPct.toFixed(4)),
+    tasaDiaria: tasaDiaria === null ? null : Number(tasaDiaria.toFixed(8)),
+    diasAnalizados,
+    proyecciones,
+    serie,
+    movimientos: movs,
+  };
 }

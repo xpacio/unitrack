@@ -9,9 +9,9 @@ if (!isset($_SESSION['user_id'])) {
 
 $userId = $_SESSION['user_id'];
 
-const VALID_TYPES = ['task', 'note', 'event', 'carpeta', 'suscripcion', 'gasto', 'ahorro'];
+const VALID_TYPES = ['task', 'note', 'event', 'carpeta', 'suscripcion', 'gasto', 'ahorro', 'inversion', 'inversion_movimiento', 'inversion_valoracion'];
 const VALID_PRIORITIES = [1, 2, 3];
-const VALID_ESTADOS = ['pendiente', 'en_curso', 'completada', 'activa', 'pausada', 'cancelada', 'pagado', ''];
+const VALID_ESTADOS = ['pendiente', 'en_curso', 'completada', 'activa', 'pausada', 'cancelada', 'pagado', 'aporte', 'retiro', ''];
 
 function validateItem(array $item): ?string {
   if (empty($item['id']) || !is_string($item['id'])) return 'id inválido';
@@ -52,7 +52,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
   $pdo->beginTransaction();
   try {
-    $finanzaTypes = ['suscripcion', 'gasto', 'ahorro'];
+    $finanzaTypes = ['suscripcion', 'gasto', 'ahorro', 'inversion', 'inversion_movimiento', 'inversion_valoracion'];
     $insertSql = "INSERT INTO items (id, type, title, content, parent_id, tags, priority, fecha_inicio, fecha_fin, estado, created, updated, user_id)
                   VALUES (:id, :type, :title, :content, :parent_id, :tags, :priority, :fecha_inicio, :fecha_fin, :estado, :created, :updated, :user_id)
                   ON CONFLICT (id) DO UPDATE SET

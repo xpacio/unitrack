@@ -1,5 +1,5 @@
 import * as clipboard from '../clipboard.js';
-import { todayLocalStr, parseLocalDate, esc, escAttr, renderMarkdown, importeGasto, propioGasto, hijosGasto, montoGastoArbol, esGastoPagado, getTaskStateIcon } from '../helpers.js';
+import { todayLocalStr, parseLocalDate, esc, escAttr, renderMarkdown, importeGasto, propioGasto, hijosGasto, montoGastoArbol, esGastoPagado, getTaskStateIcon, getTypeIcon, calcularMetricasInversion } from '../helpers.js';
 
 export class FinanzaView {
   constructor(store, form, onTagClick) {
@@ -25,6 +25,7 @@ export class FinanzaView {
     const suscripciones = this.store.items.filter(i => i.type === 'suscripcion' && i.estado === 'activa')
       .sort((a, b) => (a.fecha_inicio || '').localeCompare(b.fecha_inicio || ''));
     const ahorros = this.store.items.filter(i => i.type === 'ahorro');
+    const inversiones = this.store.getInversiones();
     const totales = this.store.getTotalesMes();
     const gastosCount = this.store.items.filter(i => i.type === 'gasto' && !this.store._isGastoChild(i)).length;
 
@@ -34,8 +35,9 @@ export class FinanzaView {
     html += this.renderSuscripciones(suscripciones);
     html += this.renderGastos();
     html += this.renderAhorros(ahorros);
+    html += this.renderInversiones(inversiones);
 
-    if (suscripciones.length === 0 && gastosCount === 0 && ahorros.length === 0) {
+    if (suscripciones.length === 0 && gastosCount === 0 && ahorros.length === 0 && inversiones.length === 0) {
       html += this.emptyState();
     }
 
@@ -173,11 +175,55 @@ export class FinanzaView {
     return html;
   }
 
+  renderInversiones(items) {
+    let html = `<div class="fz-section"><div class="fz-section-head">
+      <h3 class="fz-section-title">Inversiones (${items.length})</h3>
+      <button class="btn btn-secondary fz-inv-add" id="fz-inv-add" type="button">+ Nueva inversión</button>
+    </div>`;
+    if (items.length === 0) {
+      html += `<p class="fz-inv-empty">Aún no hay inversiones registradas.</p></div>`;
+      return html;
+    }
+    html += `<div class="fz-list">`;
+    for (const item of items) {
+      const movimientos = this.store.getInversionMovimientos(item.id);
+      const valoraciones = this.store.getInversionValoraciones(item.id);
+      const m = calcularMetricasInversion(item, movimientos, valoraciones);
+      const ganancia = m.ganancia;
+      const claseGanancia = ganancia >= 0 ? 'inv-up' : 'inv-down';
+      const signo = ganancia >= 0 ? '+' : '−';
+      const rendimiento = m.rendimientoPct === null ? '—' : this.fmtPct(m.rendimientoPct);
+      html += `
+        <div class="fz-row fz-inv-row" data-id="${item.id}">
+          <div class="fz-row-body" data-id="${item.id}" style="cursor:pointer;flex:1;">
+            <div class="fz-inv-title-row">
+              <span class="fz-inv-icon">${getTypeIcon('inversion')}</span>
+              <span class="fz-row-title">${esc(item.title)}</span>
+            </div>
+            <div class="fz-row-meta">
+              <span class="fz-row-amount">$${this.fmt(m.valorActual)}</span>
+              <span class="fz-inv-gain ${claseGanancia}">${signo}$${this.fmt(Math.abs(ganancia))} (${rendimiento})</span>
+              ${m.tasaDiaria === null
+                ? '<span class="fz-row-date">Sin tasa aún</span>'
+                : `<span class="fz-row-date">Tasa diaria ${this.fmtPct(m.tasaDiaria, 4)}</span>`}
+            </div>
+          </div>
+        </div>`;
+    }
+    html += `</div></div>`;
+    return html;
+  }
+
   _delegateEvents() {
     this.container.addEventListener('click', (e) => {
       const tag = e.target.closest('.tag-clickable');
       if (tag && this.onTagClick) {
         this.onTagClick(tag.dataset.tag);
+        return;
+      }
+
+      if (e.target.closest('#fz-inv-add')) {
+        this.openNuevaInversion();
         return;
       }
 
@@ -226,6 +272,14 @@ export class FinanzaView {
       const id = btn.id;
 
       const item = this._currentDetailItem;
+      if (id === 'inv-new-save') {
+        this._saveNuevaInversion();
+        return;
+      }
+      if (id === 'inv-new-cancel') {
+        panel.classList.remove('open');
+        return;
+      }
       if (!item) return;
       const body = document.getElementById('panel-body');
       const actions = document.getElementById('panel-actions');
@@ -236,7 +290,7 @@ export class FinanzaView {
           <button class="btn btn-primary" id="fz-edit-save">Guardar</button>
           <button class="btn btn-secondary" id="fz-edit-cancel">Cancelar</button>
           <div style="flex:1"></div>
-          <button class="btn btn-secondary" id="fz-edit-cut">✂ Cortar</button>
+          ${item.type === 'inversion' ? '' : '<button class="btn btn-secondary" id="fz-edit-cut">✂ Cortar</button>'}
         `;
         return;
       }
@@ -295,6 +349,22 @@ export class FinanzaView {
         return;
       }
 
+      if (id === 'inv-add-aporte' || id === 'inv-withdraw' || id === 'inv-update-value') {
+        const tipo = id === 'inv-add-aporte' ? 'aporte' : id === 'inv-withdraw' ? 'retiro' : 'valor';
+        this._mostrarFormAccionInversion(item, tipo);
+        return;
+      }
+
+      if (id === 'inv-action-save') {
+        this._guardarAccionInversion(item);
+        return;
+      }
+
+      if (id === 'inv-action-cancel') {
+        this.openDetail(item);
+        return;
+      }
+
       if (id === 'fz-edit-md-help') {
         document.getElementById('modal-md').classList.add('open');
         return;
@@ -313,6 +383,113 @@ export class FinanzaView {
         if (ff) ff.value = '';
       }
     });
+  }
+
+  _mostrarFormAccionInversion(item, tipo) {
+    if (item.type !== 'inversion') return;
+    const body = document.getElementById('panel-body');
+    const textos = {
+      aporte: { titulo: 'Registrar aporte', label: 'Monto del aporte' },
+      retiro: { titulo: 'Registrar retiro', label: 'Monto del retiro' },
+      valor: { titulo: 'Actualizar valor actual', label: 'Valor actual de la inversión' },
+    };
+    const t = textos[tipo] || textos.valor;
+    body.innerHTML = `
+      <div class="inv-action-form" id="inv-action-form" data-tipo="${tipo}">
+        <h4>${t.titulo}</h4>
+        <div class="panel-field">
+          <label>${t.label}</label>
+          <div style="display:flex;align-items:center;gap:4px;">
+            <span style="font-size:16px;font-weight:600;color:var(--text-secondary);">$</span>
+            <input id="inv-action-monto" type="number" step="0.01" min="0" value="${tipo === 'valor' ? Number(item.monto) || 0 : ''}" style="flex:1;">
+          </div>
+        </div>
+        <div class="panel-field"><label>Fecha</label><input id="inv-action-fecha" type="date" value="${todayLocalStr()}" style="flex:1;"></div>
+        <div class="inv-action-buttons">
+          <button type="button" class="btn btn-primary" id="inv-action-save">Guardar</button>
+          <button type="button" class="btn btn-secondary" id="inv-action-cancel">Cancelar</button>
+        </div>
+      </div>
+    ` + this.renderDetail(item);
+  }
+
+  _guardarAccionInversion(item) {
+    const form = document.getElementById('inv-action-form');
+    if (!form) return;
+    const tipo = form.dataset.tipo;
+    const raw = document.getElementById('inv-action-monto')?.value;
+    if (raw === '' || raw === null || raw === undefined) { alert('Captura un monto'); return; }
+    const monto = Number(raw);
+    if (!Number.isFinite(monto) || monto < 0 || (tipo !== 'valor' && monto <= 0)) {
+      alert('Captura un monto válido');
+      return;
+    }
+    const fecha = document.getElementById('inv-action-fecha')?.value || todayLocalStr();
+    try {
+      if (tipo === 'valor') this.store.actualizarValorInversion(item.id, monto, fecha);
+      else this.store.registrarMovimientoInversion(item.id, tipo, monto, fecha);
+    } catch (err) {
+      alert(err?.message || 'No se pudo guardar');
+      return;
+    }
+    this.render();
+    this.openDetail(item);
+  }
+
+  openNuevaInversion() {
+    this._currentDetailItem = null;
+    const panel = document.getElementById('detail-panel');
+    const body = document.getElementById('panel-body');
+    document.getElementById('panel-title').textContent = 'Nueva inversión';
+    body.innerHTML = this.renderNuevaInversionForm();
+    document.getElementById('panel-actions').innerHTML = `
+      <button class="btn btn-primary" id="inv-new-save">Crear</button>
+      <button class="btn btn-secondary" id="inv-new-cancel">Cancelar</button>
+    `;
+    document.getElementById('panel-close').onclick = () => panel.classList.remove('open');
+    panel.classList.add('open');
+  }
+
+  renderNuevaInversionForm() {
+    return `
+      <div class="inv-action-form">
+        <div class="panel-field"><label>Título</label><input id="inv-new-title" type="text" placeholder="Ej. Fondo indexado"></div>
+        <div class="panel-field"><label>Capital inicial</label>
+          <div style="display:flex;align-items:center;gap:4px;">
+            <span style="font-size:16px;font-weight:600;color:var(--text-secondary);">$</span>
+            <input id="inv-new-capital" type="number" step="0.01" min="0" placeholder="0.00" style="flex:1;">
+          </div>
+        </div>
+        <div class="panel-field"><label>Fecha inicio</label><input id="inv-new-fecha" type="date" value="${todayLocalStr()}" style="flex:1;"></div>
+        <div class="panel-field"><label>Tags</label><input id="inv-new-tags" type="text" placeholder="tag1, tag2, ..."></div>
+        <div class="panel-field"><label>Notas</label><textarea id="inv-new-content"></textarea></div>
+        <div class="inv-note">El capital inicial queda como primer aporte y primera valoración. Después puedes registrar aportes, retiros y nuevos valores para estimar la tasa diaria.</div>
+      </div>`;
+  }
+
+  _saveNuevaInversion() {
+    const title = document.getElementById('inv-new-title')?.value.trim();
+    if (!title) { alert('El título es obligatorio'); return; }
+    const capitalRaw = document.getElementById('inv-new-capital')?.value;
+    if (capitalRaw === '' || capitalRaw === null || capitalRaw === undefined) { alert('Captura el capital inicial'); return; }
+    const capital = Number(capitalRaw);
+    if (!Number.isFinite(capital) || capital < 0) { alert('El capital inicial no puede ser negativo'); return; }
+    const fecha = document.getElementById('inv-new-fecha')?.value || todayLocalStr();
+    const content = document.getElementById('inv-new-content')?.value || '';
+    const tags = (document.getElementById('inv-new-tags')?.value || '').split(',').map(t => t.trim()).filter(Boolean);
+    try {
+      const inversion = this.store.crearInversion({
+        title,
+        content,
+        tags,
+        capitalInicial: capital,
+        fechaInicio: fecha,
+      });
+      this.render();
+      this.openDetail(inversion);
+    } catch (err) {
+      alert(err?.message || 'No se pudo crear la inversión');
+    }
   }
 
   _saveDetailEdit() {
@@ -373,15 +550,26 @@ export class FinanzaView {
     title.textContent = item.type === 'suscripcion' ? 'Suscripción'
       : item.type === 'gasto' ? 'Gasto'
       : item.type === 'ahorro' ? 'Ahorro'
+      : item.type === 'inversion' ? 'Inversión'
       : 'Detalle';
 
     body.innerHTML = this.renderDetail(item);
     const pegCnt = clipboard.getCutCount();
-    actions.innerHTML = `
-      <button class="btn btn-secondary" id="fz-detail-edit">✎ Editar</button>
-      <button class="btn btn-danger" id="fz-detail-delete">🗑 Eliminar</button>
-      ${pegCnt > 0 ? `<button class="btn btn-secondary" id="fz-detail-paste">📄 Pegar ${pegCnt}</button>` : ''}
-    `;
+    if (item.type === 'inversion') {
+      actions.innerHTML = `
+        <button class="btn btn-primary" id="inv-add-aporte">+ Aporte</button>
+        <button class="btn btn-secondary" id="inv-withdraw">− Retiro</button>
+        <button class="btn btn-secondary" id="inv-update-value">↻ Valor</button>
+        <button class="btn btn-secondary" id="fz-detail-edit">✎ Editar</button>
+        <button class="btn btn-danger" id="fz-detail-delete">🗑 Eliminar</button>
+      `;
+    } else {
+      actions.innerHTML = `
+        <button class="btn btn-secondary" id="fz-detail-edit">✎ Editar</button>
+        <button class="btn btn-danger" id="fz-detail-delete">🗑 Eliminar</button>
+        ${pegCnt > 0 ? `<button class="btn btn-secondary" id="fz-detail-paste">📄 Pegar ${pegCnt}</button>` : ''}
+      `;
+    }
     panel.classList.add('open');
   }
 
@@ -443,6 +631,59 @@ export class FinanzaView {
         </div>
         ${item.fecha_inicio ? `<div class="panel-field"><label>Inicio</label><div>${parseLocalDate(item.fecha_inicio).toLocaleDateString('es', { day: 'numeric', month: 'long', year: 'numeric' })}</div></div>` : ''}
         ${item.fecha_fin ? `<div class="panel-field"><label>Fin</label><div>${parseLocalDate(item.fecha_fin).toLocaleDateString('es', { day: 'numeric', month: 'long', year: 'numeric' })}</div></div>` : ''}
+      `;
+    } else if (item.type === 'inversion') {
+      const movimientos = this.store.getInversionMovimientos(item.id);
+      const valoraciones = this.store.getInversionValoraciones(item.id);
+      const m = calcularMetricasInversion(item, movimientos, valoraciones);
+      const claseGanancia = m.ganancia >= 0 ? 'inv-up' : 'inv-down';
+      const signo = m.ganancia >= 0 ? '+' : '−';
+      const rendimiento = m.rendimientoPct === null ? '—' : this.fmtPct(m.rendimientoPct);
+      const tasaDiaria = m.tasaDiaria === null ? '—' : this.fmtPct(m.tasaDiaria, 4);
+      const proyecciones = [30, 90, 365].map(dias => {
+        const valor = m.proyecciones[dias];
+        const monto = valor === null || valor === undefined ? '—' : `$${this.fmt(valor)}`;
+        return `<div class="inv-projection-item"><span>${dias} días</span><strong>${monto}</strong></div>`;
+      }).join('');
+      const filasSerie = [...m.serie].reverse().map(v => {
+        const clase = v.variacion === null ? '' : (v.variacion >= 0 ? 'inv-up' : 'inv-down');
+        const variacion = v.variacion === null
+          ? '—'
+          : `${v.variacion >= 0 ? '+' : '−'}$${this.fmt(Math.abs(v.variacion))}${v.variacionPct === null ? '' : ` (${this.fmtPct(v.variacionPct)})`}`;
+        return `<tr>
+          <td>${this.fmtFecha(v.fecha)}</td>
+          <td style="text-align:right;">$${this.fmt(v.valor)}</td>
+          <td style="text-align:right;" class="${clase}">${variacion}</td>
+        </tr>`;
+      }).join('');
+      const filasMovs = [...m.movimientos].reverse().map(mv => `<div class="inv-mov">
+        <span>${this.fmtFecha(mv.fecha)} · ${mv.tipo === 'retiro' ? 'Retiro' : 'Aporte'}</span>
+        <strong class="${mv.tipo === 'retiro' ? 'inv-down' : 'inv-up'}">${mv.tipo === 'retiro' ? '−' : '+'}$${this.fmt(mv.monto)}</strong>
+      </div>`).join('');
+      extra = `
+        <div class="inv-metrics">
+          <div class="inv-metric"><span>Valor actual</span><strong>$${this.fmt(m.valorActual)}</strong></div>
+          <div class="inv-metric"><span>Capital neto</span><strong>$${this.fmt(m.capitalNeto)}</strong></div>
+          <div class="inv-metric"><span>Ganancia</span><strong class="${claseGanancia}">${signo}$${this.fmt(Math.abs(m.ganancia))}</strong></div>
+          <div class="inv-metric"><span>Rendimiento</span><strong class="${claseGanancia}">${rendimiento}</strong></div>
+          <div class="inv-metric"><span>Tasa diaria estimada</span><strong>${tasaDiaria}</strong></div>
+          <div class="inv-metric"><span>Días analizados</span><strong>${m.diasAnalizados}</strong></div>
+        </div>
+        <div class="panel-field"><label>Proyección</label>
+          <div class="inv-projection">${proyecciones}</div>
+          <div class="inv-note">${m.tasaDiaria === null
+            ? 'Registra una valoración en otra fecha para calcular la tasa diaria.'
+            : 'Supuesto: la tasa diaria estimada se mantiene constante. La tasa ajusta aportes y retiros (TWR).'}</div>
+        </div>
+        <div class="panel-field"><label>Crecimiento por valoración (${m.serie.length})</label>
+          ${filasSerie
+            ? `<table class="fz-prod-table inv-table"><thead><tr><th>Fecha</th><th style="text-align:right;">Valor</th><th style="text-align:right;">Variación</th></tr></thead><tbody>${filasSerie}</tbody></table>`
+            : '<div class="inv-note">Aún no hay valoraciones.</div>'}
+        </div>
+        <div class="panel-field"><label>Movimientos (${m.movimientos.length})</label>
+          ${filasMovs ? `<div class="inv-mov-list">${filasMovs}</div>` : '<div class="inv-note">Sin movimientos.</div>'}
+        </div>
+        <div class="panel-field"><label>Inicio</label><div>${this.fmtFecha(item.fecha_inicio)}</div></div>
       `;
     }
 
@@ -596,10 +837,22 @@ export class FinanzaView {
     return Number(n || 0).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
 
+  fmtPct(n, decimals = 2) {
+    if (n === null || n === undefined || !Number.isFinite(Number(n))) return '—';
+    return `${Number(n).toLocaleString('es-MX', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}%`;
+  }
+
+  fmtFecha(dateStr) {
+    if (!dateStr) return '—';
+    const fecha = parseLocalDate(dateStr);
+    if (Number.isNaN(fecha.getTime())) return '—';
+    return fecha.toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' });
+  }
+
   emptyState() {
     return `<div class="empty-state">
       <h3>Sin movimientos</h3>
-      <p>Agrega suscripciones, gastos o metas de ahorro</p>
+      <p>Agrega suscripciones, gastos, metas de ahorro o inversiones</p>
     </div>`;
   }
 

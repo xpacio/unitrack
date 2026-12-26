@@ -1,11 +1,13 @@
-import { todayLocalStr, parseLocalDate, formatDateInput, avanzarPeriodoSuscripcion, importeGasto, propioGasto, hijosGasto, montoGastoArbol, TYPE_LABELS, esElementoArchivado } from './helpers.js';
+import { todayLocalStr, parseLocalDate, formatDateInput, avanzarPeriodoSuscripcion, importeGasto, propioGasto, hijosGasto, montoGastoArbol, redondear, TYPE_LABELS, esElementoArchivado } from './helpers.js';
 import { logEvent } from './logger.js';
 import { Persistence } from './persistence.js';
 import { SyncEngine } from './syncEngine.js';
 
 export function createItem(data = {}) {
   const type = data.type || 'task';
-  const estado = data.estado || (type === 'note' || type === 'carpeta' ? null : type === 'suscripcion' ? 'activa' : 'pendiente');
+  const sinPrioridad = type === 'note' || type === 'carpeta' || type === 'ahorro'
+    || type === 'inversion' || type === 'inversion_movimiento' || type === 'inversion_valoracion';
+  const estado = data.estado || (type === 'note' || type === 'carpeta' ? null : (type === 'suscripcion' || type === 'inversion') ? 'activa' : 'pendiente');
   return {
     id: crypto.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
     type,
@@ -13,7 +15,7 @@ export function createItem(data = {}) {
     content: data.content || '',
     parent_id: data.parent_id || null,
     tags: data.tags || [],
-    priority: data.priority ?? (type === 'note' || type === 'carpeta' ? null : type === 'ahorro' ? null : 2),
+    priority: data.priority ?? (sinPrioridad ? null : 2),
     fecha_inicio: data.fecha_inicio || todayLocalStr(),
     fecha_fin: type === 'gasto' && estado === 'pagado' ? '' : (data.fecha_fin || ''),
     estado,
@@ -570,9 +572,11 @@ export class Store {
   search(query) {
     const q = query.toLowerCase();
     return this.items.filter(i =>
-      i.title.toLowerCase().includes(q) ||
-      (i.content && i.content.toLowerCase().includes(q)) ||
-      (i.tags && i.tags.some(t => t.toLowerCase().includes(q)))
+      i.type !== 'inversion_movimiento' && i.type !== 'inversion_valoracion' && (
+        i.title.toLowerCase().includes(q) ||
+        (i.content && i.content.toLowerCase().includes(q)) ||
+        (i.tags && i.tags.some(t => t.toLowerCase().includes(q)))
+      )
     );
   }
 
@@ -620,6 +624,161 @@ export class Store {
 
   _isGastoChild(item) {
     return !!item.parent_id && this.getById(item.parent_id)?.type === 'gasto';
+  }
+
+  getInversiones() {
+    return this.items.filter(i => i.type === 'inversion');
+  }
+
+  getInversionMovimientos(inversionId) {
+    return this.items
+      .filter(i => i.type === 'inversion_movimiento' && i.parent_id === inversionId)
+      .sort((a, b) => (a.fecha_inicio || '').localeCompare(b.fecha_inicio || ''));
+  }
+
+  getInversionValoraciones(inversionId) {
+    return this.items
+      .filter(i => i.type === 'inversion_valoracion' && i.parent_id === inversionId)
+      .sort((a, b) => (a.fecha_inicio || '').localeCompare(b.fecha_inicio || ''));
+  }
+
+  _upsertValoracionInversion(inversion, valor, fecha, now) {
+    const existente = this.items.find(i =>
+      i.type === 'inversion_valoracion' && i.parent_id === inversion.id && i.fecha_inicio === fecha
+    );
+    if (existente) {
+      existente.monto = valor;
+      existente.updated = now;
+      this._dirtyIds.add(existente.id);
+      return existente;
+    }
+    const nueva = createItem({
+      type: 'inversion_valoracion',
+      title: 'Valor registrado',
+      parent_id: inversion.id,
+      monto: valor,
+      fecha_inicio: fecha,
+      estado: 'activa',
+      priority: null,
+    });
+    nueva.created = now;
+    nueva.updated = now;
+    this.items.push(nueva);
+    this._dirtyIds.add(nueva.id);
+    return nueva;
+  }
+
+  // Crea la inversión con su valor inicial (también primera valoración) y el
+  // aporte inicial si hay capital. Los hijos son internos y no salen en búsqueda.
+  crearInversion({ title = '', content = '', tags = [], capitalInicial = 0, fechaInicio } = {}) {
+    const limpio = String(title || '').trim();
+    if (!limpio) throw new Error('El título es obligatorio');
+    const capital = redondear(Number(capitalInicial) || 0);
+    if (!Number.isFinite(capital) || capital < 0) throw new Error('El capital inicial no puede ser negativo');
+    const fecha = /^\d{4}-\d{2}-\d{2}$/.test(fechaInicio || '') ? fechaInicio : todayLocalStr();
+    const now = Date.now();
+    const tagsLimpias = (Array.isArray(tags) ? tags : String(tags || '').split(','))
+      .map(t => String(t).trim()).filter(Boolean);
+
+    const inversion = createItem({
+      type: 'inversion',
+      title: limpio,
+      content,
+      tags: tagsLimpias,
+      monto: capital,
+      fecha_inicio: fecha,
+      estado: 'activa',
+      priority: null,
+    });
+    inversion.created = now;
+    inversion.updated = now;
+
+    const valoracion = createItem({
+      type: 'inversion_valoracion',
+      title: 'Valor inicial',
+      parent_id: inversion.id,
+      monto: capital,
+      fecha_inicio: fecha,
+      estado: 'activa',
+      priority: null,
+    });
+    valoracion.created = now;
+    valoracion.updated = now;
+
+    const items = [inversion, valoracion];
+    if (capital > 0) {
+      const aporte = createItem({
+        type: 'inversion_movimiento',
+        title: 'Aporte inicial',
+        parent_id: inversion.id,
+        monto: capital,
+        fecha_inicio: fecha,
+        estado: 'aporte',
+        priority: null,
+      });
+      aporte.created = now;
+      aporte.updated = now;
+      items.push(aporte);
+    }
+    this.batchAdd(items);
+    return inversion;
+  }
+
+  registrarMovimientoInversion(inversionId, tipo, monto, fecha = todayLocalStr()) {
+    const inversion = this.getById(inversionId);
+    if (!inversion || inversion.type !== 'inversion') throw new Error('Inversión no encontrada');
+    if (tipo !== 'aporte' && tipo !== 'retiro') throw new Error('Tipo de movimiento inválido');
+    const cantidad = redondear(Number(monto) || 0);
+    if (!Number.isFinite(cantidad) || cantidad <= 0) throw new Error('El monto debe ser mayor a 0');
+    const esRetiro = tipo === 'retiro';
+    const actual = Number(inversion.monto) || 0;
+    if (esRetiro && cantidad > actual + 0.005) throw new Error('El retiro no puede superar el valor actual');
+    const fechaMov = /^\d{4}-\d{2}-\d{2}$/.test(fecha || '') ? fecha : todayLocalStr();
+    const now = Date.now();
+
+    const movimiento = createItem({
+      type: 'inversion_movimiento',
+      title: esRetiro ? 'Retiro de capital' : 'Aporte de capital',
+      parent_id: inversion.id,
+      monto: cantidad,
+      fecha_inicio: fechaMov,
+      estado: esRetiro ? 'retiro' : 'aporte',
+      priority: null,
+    });
+    movimiento.created = now;
+    movimiento.updated = now;
+    this.items.push(movimiento);
+    this._dirtyIds.add(movimiento.id);
+
+    inversion.monto = Math.max(0, redondear(actual + (esRetiro ? -cantidad : cantidad)));
+    inversion.updated = now;
+    this._dirtyIds.add(inversion.id);
+    this._pendingCount = this._dirtyIds.size + this._pendingDeletes.length;
+    this.save();
+    logEvent(`${esRetiro ? 'Retiro' : 'Aporte'} registrado en inversión: ${inversion.title}`, 'success');
+    this._dispatchStatus();
+    this.sync().catch(() => {});
+    return movimiento;
+  }
+
+  actualizarValorInversion(inversionId, nuevoValor, fecha = todayLocalStr()) {
+    const inversion = this.getById(inversionId);
+    if (!inversion || inversion.type !== 'inversion') throw new Error('Inversión no encontrada');
+    const valor = redondear(Number(nuevoValor));
+    if (!Number.isFinite(valor) || valor < 0) throw new Error('El valor debe ser mayor o igual a 0');
+    const fechaVal = /^\d{4}-\d{2}-\d{2}$/.test(fecha || '') ? fecha : todayLocalStr();
+    const now = Date.now();
+
+    inversion.monto = valor;
+    inversion.updated = now;
+    this._dirtyIds.add(inversion.id);
+    this._upsertValoracionInversion(inversion, valor, fechaVal, now);
+    this._pendingCount = this._dirtyIds.size + this._pendingDeletes.length;
+    this.save();
+    logEvent(`Valor actualizado en inversión: ${inversion.title}`, 'success');
+    this._dispatchStatus();
+    this.sync().catch(() => {});
+    return inversion;
   }
 
   _hijosGasto(parentId) {

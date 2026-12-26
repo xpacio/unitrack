@@ -318,3 +318,66 @@
   border-radius: 3px;
   transition: width 300ms ease;
 }
+
+/* Inversiones */
+.fz-section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+.fz-section-head .fz-section-title { margin-bottom: 0; }
+.fz-inv-add { flex-shrink: 0; font-size: 12px; padding: 5px 10px; }
+.fz-inv-empty { font-size: 13px; color: var(--text-muted); margin: 0; }
+
+.fz-inv-title-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.fz-inv-icon { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 18px; height: 18px; color: var(--primary); }
+.fz-inv-icon svg { width: 16px; height: 16px; }
+.fz-inv-gain { font-weight: 600; }
+.inv-up { color: var(--success); }
+.inv-down { color: var(--danger); }
+
+.inv-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+.inv-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  background: var(--surface-hover);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius);
+}
+.inv-metric span { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.3px; color: var(--text-secondary); }
+.inv-metric strong { font-size: 15px; }
+
+.inv-projection { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.inv-projection-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px;
+  background: var(--surface-hover);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius);
+}
+.inv-projection-item span { font-size: 11px; color: var(--text-secondary); }
+.inv-projection-item strong { font-size: 13px; }
+.inv-note { margin-top: 6px; font-size: 11px; line-height: 1.4; color: var(--text-muted); }
+
+.inv-table th, .inv-table td { font-size: 12px; padding: 5px 4px; }
+.inv-mov-list { display: flex; flex-direction: column; gap: 4px; }
+.inv-mov {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  font-size: 12px;
+  background: var(--surface-hover);
+  border-radius: var(--radius);
+}
+
+.inv-action-form {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  background: var(--primary-light, #eef3ff);
+  border: 1px solid var(--primary);
+  border-radius: var(--radius);
+}
+.inv-action-form h4 { margin: 0 0 8px; font-size: 14px; }
+.inv-action-buttons { display: flex; gap: 8px; margin-top: 8px; }
