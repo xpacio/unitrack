@@ -23,20 +23,20 @@ Este archivo conserva el análisis y las decisiones propuestas para no depender 
 3. Archivo automático de más de 3 meses (visible solo desde búsqueda).
 4. Sección de inversión (requiere API/sync; paso propio).
 
-## 1. Bug de clic en tags
+## 1. Bug de clic en tags — RESUELTO (2026-12-26)
 
 ### Causa raíz verificada
 
-- `index.html:262` tiene `<div id="tag-results" class="view-container hidden"></div>` **fuera de `#app`**.
-- `showTagResults()` en `js/app.js` (~508) oculta todas las `.view-container` y quita `hidden` a `#tag-results`. Como `#tag-results` es hermano posterior de `#app` (que ocupa `100vh`) y `body { overflow: hidden }`, queda debajo del viewport: el usuario no ve resultados.
-- Bug secundario: el listener de `#tag-results` (~295) mapea `task → tasks`, `note → notes` y **cualquier otro tipo → timeline**. Los tipos de finanzas (`suscripcion`, `gasto`, `ahorro`) deben abrir Finanzas.
+- `index.html` tenía `<div id="tag-results" class="view-container hidden"></div>` **fuera de `#app`**.
+- `showTagResults()` en `js/app.js` ocultaba todas las `.view-container` y quitaba `hidden` a `#tag-results`. Como `#tag-results` era hermano posterior de `#app` (que ocupa `100vh`) y `body { overflow: hidden }`, quedaba debajo del viewport: el usuario no veía resultados.
+- Bug secundario: el listener de `#tag-results` mapeaba `task → tasks`, `note → notes` y **cualquier otro tipo → timeline**. Los tipos de finanzas (`suscripcion`, `gasto`, `ahorro`) debían abrir Finanzas.
 
-### Arreglo propuesto
+### Arreglo aplicado
 
-- Mover `#tag-results` dentro de `#app` como una vista más (junto a `#view-*`), manteniendo la misma lógica de ocultar/mostrar.
-- Mapear el tipo del resultado a su vista real (`task → tasks`, `note → notes`, `suscripcion/gasto/ahorro → finanzas`, `event → timeline`).
-- Al cerrar/volver desde tags, restaurar la vista previa a la búsqueda de tags (`getActiveView()` actual y `currentView.render()`).
-- Si se implementa carga diferida, `showTagResults()` y el clic a resultado deben esperar la carga de la vista destino antes de `openDetail()`.
+- `#tag-results` se movió dentro de `#app` como una vista más (junto a `#view-*`).
+- El clic de un resultado mapea el tipo a su vista real (`task → tasks`, `note → notes`, `event → timeline`, `suscripcion/gasto/ahorro → finanzas`) y llama `openDetail()` de esa vista.
+- `← Volver` oculta el panel y vuelve a renderizar la vista activa (`getActiveView()` / `currentView.render()`).
+- Al implementar carga diferida, el clic de resultado y `showTagResults()` deberán esperar la carga de la vista destino antes de `openDetail()`.
 
 ## 2. Carga diferida + loader visual
 
@@ -106,4 +106,5 @@ Este archivo conserva el análisis y las decisiones propuestas para no depender 
 
 ## Registro de avances
 
-- 2026-12-26: documentado el análisis anterior; pendiente implementar los puntos 1-4.
+- 2026-12-26: documentado el análisis anterior; pendiente implementar los puntos 2-4.
+- 2026-12-26: resuelto el punto 1 (bug de tags): `#tag-results` movido dentro de `#app` y mapeo de tipos a su vista real, incluido Finanzas.

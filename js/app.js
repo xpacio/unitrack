@@ -298,16 +298,13 @@ async function initApp() {
       const id = item.dataset.itemId;
       const data = store.getById(id);
       if (!data) return;
-      if (data.type === 'task') {
-        switchView('tasks');
-        views.tasks.openDetail(data);
-      } else if (data.type === 'note') {
-        switchView('notes');
-        views.notes.openDetail(data);
-      } else {
-        switchView('timeline');
-        views.timeline.openDetail(data);
-      }
+      const viewMap = {
+        task: 'tasks', note: 'notes', event: 'timeline',
+        suscripcion: 'finanzas', gasto: 'finanzas', ahorro: 'finanzas'
+      };
+      const view = viewMap[data.type] || 'tasks';
+      switchView(view);
+      views[view]?.openDetail?.(data);
     }
   });
 
