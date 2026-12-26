@@ -1,14 +1,14 @@
-import { Store } from './store.js?v=6';
+import { Store } from './store.js';
 import { Auth } from './auth.js';
-import { ItemForm } from './components/itemForm.js?v=6';
-import { QuickCapture } from './components/quickCapture.js?v=6';
+import { ItemForm } from './components/itemForm.js';
+import { QuickCapture } from './components/quickCapture.js';
 import { TaskView } from './views/taskView.js';
 import { NoteView } from './views/noteView.js';
 import { TimelineView } from './views/timelineView.js';
 import { FinanzaView } from './views/finanzaView.js';
 import { esc, escAttr, montoGastoArbol } from './helpers.js';
 import * as clipboard from './clipboard.js';
-import { initAuthUI } from './authUI.js?v=6';
+import { initAuthUI } from './authUI.js';
 import { logEvent } from './logger.js';
 
 const auth = new Auth();
@@ -22,7 +22,6 @@ let form = null;
 let quickCapture = null;
 let currentView = null;
 const views = {};
-const brandLogEl = document.getElementById('brand-log');
 const logListEl = document.getElementById('log-list');
 const logSummaryEl = document.getElementById('log-summary');
 const logOnlyErrorsEl = document.getElementById('log-only-errors');
@@ -32,7 +31,7 @@ const btnLogErrorCountEl = document.getElementById('btn-log-error-count');
 const logEntries = [];
 const LOG_LIMIT = 200;
 let lastLogGroup = null;
-let brandLogState = 'idle';
+let brandState = 'idle';
 let brandSuccessTimer = null;
 let lastBrandStatus = { syncing: false, online: navigator.onLine, pendingCount: 0 };
 let lastSyncStartedAttempt = -1;
@@ -55,14 +54,6 @@ function formatLogTime(time) {
 
 function logEntryText(entry) {
   return entry.count > 1 ? `${entry.message} ×${entry.count}` : entry.message;
-}
-
-function renderBrandLog() {
-  if (!brandLogEl) return;
-  const recent = logEntries.slice(-2);
-  brandLogEl.innerHTML = recent.map(entry =>
-    `<span class="brand-log-entry brand-log-entry--${entry.type}" title="${escAttr(logEntryText(entry))}">${getLogIcon(entry.type)} ${esc(logEntryText(entry))}</span>`
-  ).join('');
 }
 
 function renderLogIndicators() {
@@ -104,18 +95,17 @@ function renderLogList() {
 }
 
 function renderLogUI() {
-  renderBrandLog();
   renderLogIndicators();
   renderLogList();
 }
 
 function showBrandSuccess() {
   clearTimeout(brandSuccessTimer);
-  brandLogState = 'success';
+  brandState = 'success';
   updateBrandStatus(lastBrandStatus);
   brandSuccessTimer = setTimeout(() => {
     brandSuccessTimer = null;
-    if (brandLogState === 'success') brandLogState = 'idle';
+    if (brandState === 'success') brandState = 'idle';
     updateBrandStatus(lastBrandStatus);
   }, 1600);
 }
@@ -123,14 +113,14 @@ function showBrandSuccess() {
 function showBrandError() {
   clearTimeout(brandSuccessTimer);
   brandSuccessTimer = null;
-  brandLogState = 'error';
+  brandState = 'error';
   updateBrandStatus(lastBrandStatus);
 }
 
-function resetBrandLogState() {
+function resetBrandState() {
   clearTimeout(brandSuccessTimer);
   brandSuccessTimer = null;
-  brandLogState = 'idle';
+  brandState = 'idle';
   updateBrandStatus(lastBrandStatus);
 }
 
@@ -160,7 +150,7 @@ function addLog(message, type = 'info', groupKey = null) {
 function clearLog() {
   logEntries.length = 0;
   lastLogGroup = null;
-  resetBrandLogState();
+  resetBrandState();
   renderLogUI();
 }
 
@@ -225,7 +215,7 @@ window.addEventListener('sync-status-changed', (event) => {
       else if (status.syncResult === 'error') addLog('Error al sincronizar; inténtalo de nuevo.', 'error', 'sync-error');
       else if (status.syncResult === 'offline' && status.pendingCount > 0) addLog('Sin conexión; cambios pendientes.', 'warning', 'sync-offline');
       else if (status.syncResult === 'offline' && status.syncInitial) addLog('Sin conexión; no se completó la sincronización inicial.', 'warning', 'sync-offline');
-    } else if (status.syncResult === 'success' && brandLogState === 'error') {
+    } else if (status.syncResult === 'success' && brandState === 'error') {
       showBrandSuccess();
     }
   }
@@ -489,9 +479,9 @@ function updateBrandStatus(status) {
   brand.className = 'brand';
   if (badge) badge.classList.add('hidden');
 
-  if (brandLogState === 'error') {
+  if (brandState === 'error') {
     brand.classList.add('brand-error');
-  } else if (brandLogState === 'success') {
+  } else if (brandState === 'success') {
     brand.classList.add('brand-success');
   } else if (status.syncing) {
     brand.classList.add('status-syncing');
@@ -508,7 +498,7 @@ function updateBrandStatus(status) {
     : !status.online ? 'Sin conexión'
     : status.pendingCount > 0 ? `${status.pendingCount} cambio${status.pendingCount !== 1 ? 's' : ''} pendiente${status.pendingCount !== 1 ? 's' : ''}`
     : 'Todo sincronizado';
-  if (brandLogState === 'error') title = `Error reciente · ${title}`;
+  if (brandState === 'error') title = `Error reciente · ${title}`;
   brand.title = title;
 }
 
