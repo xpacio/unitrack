@@ -1,5 +1,5 @@
 import * as clipboard from '../clipboard.js';
-import { todayLocalStr, parseLocalDate, esc, escAttr, renderMarkdown, importeGasto, propioGasto, hijosGasto, montoGastoArbol, esGastoPagado, getTaskStateIcon, getTypeIcon, calcularMetricasInversion } from '../helpers.js';
+import { todayLocalStr, parseLocalDate, esc, escAttr, renderMarkdown, importeGasto, propioGasto, hijosGasto, montoGastoArbol, esGastoPagado, esElementoArchivado, getTaskStateIcon, getTypeIcon, calcularMetricasInversion } from '../helpers.js';
 
 export class FinanzaView {
   constructor(store, form, onTagClick) {
@@ -264,6 +264,14 @@ export class FinanzaView {
       const tag = e.target.closest('.tag-clickable');
       if (tag && this.onTagClick) {
         this.onTagClick(tag.dataset.tag);
+        return;
+      }
+
+      const bc = e.target.closest('.bc-link');
+      if (bc) {
+        e.preventDefault();
+        const navItem = this.store.getById(bc.dataset.id);
+        if (navItem) this.openDetail(navItem);
         return;
       }
 
@@ -547,11 +555,14 @@ export class FinanzaView {
     const actions = document.getElementById('panel-actions');
     document.getElementById('panel-close').onclick = () => panel.classList.remove('open');
 
-    title.textContent = item.type === 'suscripcion' ? 'Suscripción'
-      : item.type === 'gasto' ? 'Gasto'
-      : item.type === 'ahorro' ? 'Ahorro'
-      : item.type === 'inversion' ? 'Inversión'
-      : 'Detalle';
+    const ancestors = this.store.getAncestors(item.id);
+    const breadcrumb = ancestors.map(a =>
+      `<span class="bc-link" data-id="${a.id}">${esc(a.title)}</span>`
+    ).join(' › ');
+    const archivedMark = esElementoArchivado(item) ? ' <span class="archive-badge">Archivado</span>' : '';
+    title.innerHTML = breadcrumb
+      ? `<span style="font-size:13px;color:var(--text-secondary);font-weight:400;">${breadcrumb} › </span><span style="font-weight:600;">${esc(item.title)}</span>${archivedMark}`
+      : `${esc(item.title)}${archivedMark}`;
 
     body.innerHTML = this.renderDetail(item);
     const pegCnt = clipboard.getCutCount();

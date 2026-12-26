@@ -1,6 +1,6 @@
 # UniTrack — pendientes y plan de trabajo
 
-Actualizado: 2026-12-26. Base del plan: `e7146b9 feat(ui): pantalla de carga inicial y ocultar botón de captura rápida`; últimos commits: `2c70a95` (tags), `6330176` (carga diferida), `e745729` (archivo). Estado: los 4 puntos están implementados.
+Actualizado: 2026-12-26. Base del plan: `e7146b9 feat(ui): pantalla de carga inicial y ocultar botón de captura rápida`; últimos commits: `2c70a95` (tags), `6330176` (carga diferida), `e745729` (archivo), `2364e74` (inversiones). Estado: los 4 puntos están implementados y el loader se sustituyó por una línea bajo el nav.
 
 Este archivo conserva el análisis y las decisiones propuestas para no depender del historial de la conversación. Cuando se implemente un punto, mover el resultado a `AGENTS.md` y marcar aquí lo que siga pendiente.
 
@@ -53,7 +53,7 @@ Este archivo conserva el análisis y las decisiones propuestas para no depender 
 - `switchView()` es asíncrono, muestra `Cargando vista…` en el contenedor destino mientras carga el módulo, usa `viewSwitchToken` para descartar cargas viejas si el usuario cambia de vista y devuelve la vista lista o `null`. Los clics de resultados de búsqueda y de tags esperan la vista antes de `openDetail()`. Si el módulo falla, muestra `No se pudo cargar la vista.` y registra el error en el log.
 - `prefetchModules()` precarga en tiempo libre (`requestIdleCallback` con fallback a timeout) los módulos diferidos después del primer render.
 - `QuickCapture` dejó de importarse e instanciarse en el arranque; el FAB sigue oculto y los archivos se conservan.
-- El loader de boot reemplazó la cinta simple por cuatro iconos Tabler (`session`, `local`, `view`, `ready`) conectados a eventos reales (`setBootStage`): verificación de sesión, carga de `Store`, construcción/render de `TaskView` y app lista. Sin loop falso ni controles de demo; `initApp()` termina antes de que `showApp()` oculte el boot en el arranque inicial. CSS en `css/auth.css`, con `prefers-reduced-motion`.
+- El loader de boot se simplificó a `#boot-line`: línea de progreso animada de 3 px debajo del nav dentro de `#app`, conectada a los mismos pasos reales (`setBootStage`). Ya no hay pantalla `#boot-screen` ni iconos. `onAuthenticated()` muestra `#app` con la línea activa durante `initApp()` y `showApp()` la oculta al terminar. CSS en `css/auth.css`, con `prefers-reduced-motion`.
 - `css/base.css`: estilos de `.view-loading` y `.view-load-error`.
 
 ## 3. Archivo de más de 3 meses — RESUELTO (2026-12-26)
@@ -109,3 +109,4 @@ Este archivo conserva el análisis y las decisiones propuestas para no depender 
 - 2026-12-26: resuelto el punto 2: carga diferida de Notas/Timeline/Finanzas/ItemForm, switchView asíncrono con token de carrera, y loader de boot de 4 pasos ligado a eventos reales.
 - 2026-12-26: resuelto el punto 3: archivo calculado de tareas completadas con más de 3 meses; ocultas del árbol, buscables y marcadas como `Archivado` en búsqueda/tags/detalle.
 - 2026-12-26: resuelto el punto 4: sección de inversiones dentro de Finanzas con alta, aportes, retiros, actualización de valor, historial, proyección y tasa diaria TWR; sync actualizado sin migración.
+- 2026-12-26: breadcrumb de ancestros en detalle de Finanzas (gastos/productos y demás ítems) y loader lineal bajo el nav en lugar de pantalla de cuatro pasos.
