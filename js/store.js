@@ -190,6 +190,45 @@ export class Store {
     return ids;
   }
 
+  // Estado derivado de una tarea a partir de sus hijas directas tipo task.
+  // Las carpetas no tienen estado y no participan; las tareas sin hijas conservan el suyo.
+  _calcularEstadoTareaPadre(hijas) {
+    const estados = hijas.map(h => h.estado || 'pendiente');
+    if (estados.every(e => e === 'completada')) return 'completada';
+    if (estados.some(e => e === 'en_curso')) return 'en_curso';
+    if (estados.some(e => e === 'pausada')) return 'pausada';
+    if (estados.some(e => e === 'completada')) return 'en_curso';
+    return 'pendiente';
+  }
+
+  _derivarEstadoTarea(tareaId, now) {
+    const tarea = this.getById(tareaId);
+    if (!tarea || tarea.type !== 'task') return false;
+    const hijas = this.getChildren(tareaId).filter(c => c.type === 'task');
+    if (!hijas.length) return false;
+    const nuevo = this._calcularEstadoTareaPadre(hijas);
+    if (tarea.estado === nuevo) return false;
+    tarea.estado = nuevo;
+    tarea.updated = now;
+    const idx = this.items.findIndex(i => i.id === tarea.id);
+    if (idx !== -1) this.items[idx] = tarea;
+    this._dirtyIds.add(tarea.id);
+    return true;
+  }
+
+  _recalcularTareaYAscendientes(tareaId, now) {
+    const visitados = new Set();
+    let actualId = tareaId;
+    while (actualId && !visitados.has(actualId)) {
+      visitados.add(actualId);
+      const tarea = this.getById(actualId);
+      if (!tarea || tarea.type !== 'task') break;
+      const cambio = this._derivarEstadoTarea(actualId, now);
+      if (!cambio) break;
+      actualId = tarea.parent_id;
+    }
+  }
+
   add(item) {
     const previousPendingCount = this._pendingCount;
     const dirtyBefore = new Map([[item.id, this._dirtyIds.has(item.id)]]);
@@ -205,9 +244,22 @@ export class Store {
       parentId = parent.parent_id;
     }
 
+    const taskSnapshots = [];
+    let taskParentId = item.parent_id;
+    const seenTaskParents = new Set();
+    while (taskParentId && !seenTaskParents.has(taskParentId)) {
+      seenTaskParents.add(taskParentId);
+      const parent = this.getById(taskParentId);
+      if (!parent || parent.type !== 'task') break;
+      taskSnapshots.push({ item: parent, estado: parent.estado, updated: parent.updated });
+      if (!dirtyBefore.has(parent.id)) dirtyBefore.set(parent.id, this._dirtyIds.has(parent.id));
+      taskParentId = parent.parent_id;
+    }
+
     this.items.push(item);
     this._dirtyIds.add(item.id);
     this.recalcGastoParent(item.parent_id);
+    if (item.type === 'task') this._recalcularTareaYAscendientes(item.parent_id, Date.now());
     this._pendingCount = this._dirtyIds.size + this._pendingDeletes.length;
     try {
       this.save();
@@ -216,6 +268,10 @@ export class Store {
       if (addedIndex !== -1) this.items.splice(addedIndex, 1);
       for (const snapshot of parentSnapshots) {
         snapshot.item.monto = snapshot.monto;
+        snapshot.item.updated = snapshot.updated;
+      }
+      for (const snapshot of taskSnapshots) {
+        snapshot.item.estado = snapshot.estado;
         snapshot.item.updated = snapshot.updated;
       }
       for (const [id, wasDirty] of dirtyBefore) {
@@ -237,6 +293,10 @@ export class Store {
     }
     for (const parentId of new Set(items.map(i => i.parent_id).filter(Boolean))) {
       this.recalcGastoParent(parentId);
+    }
+    const now = Date.now();
+    for (const parentId of new Set(items.filter(i => i.type === 'task' && i.parent_id).map(i => i.parent_id))) {
+      this._recalcularTareaYAscendientes(parentId, now);
     }
     this._pendingCount = this._dirtyIds.size + this._pendingDeletes.length;
     this.save();
@@ -262,6 +322,9 @@ export class Store {
       } else if (estadoAnterior === 'pagado') {
         this._cascadaEstadoGastos(item.id, 'pendiente', now);
       }
+    }
+    if (item.type === 'task' && estadoAnterior !== undefined && item.estado !== estadoAnterior) {
+      this._recalcularTareaYAscendientes(item.parent_id, now);
     }
     this.recalcGastoParent(item.parent_id);
     this._pendingCount = this._dirtyIds.size + this._pendingDeletes.length;
@@ -291,6 +354,10 @@ export class Store {
     // Solo un gasto que se va deja al padre viejo sin productos.
     this.recalcGastoParent(oldParentId, { forzarDerivado: item.type === 'gasto' });
     this.recalcGastoParent(newParentId);
+    if (item.type === 'task') {
+      this._recalcularTareaYAscendientes(oldParentId, item.updated);
+      this._recalcularTareaYAscendientes(newParentId, item.updated);
+    }
     this._pendingCount = this._dirtyIds.size + this._pendingDeletes.length;
     this.save();
     logEvent(`${TYPE_LABELS[item.type] || 'Elemento'} movido: ${item.title}`, 'success');
@@ -310,6 +377,7 @@ export class Store {
     this.items = this.items.filter(i => !allIds.includes(i.id));
     // Solo si el que se fue era producto el padre pierde su monto derivado.
     this.recalcGastoParent(parentId, { forzarDerivado: eliminado?.type === 'gasto' });
+    if (eliminado?.type === 'task' && parentId) this._recalcularTareaYAscendientes(parentId, Date.now());
     this._pendingCount = this._dirtyIds.size + this._pendingDeletes.length;
     this.save();
     logEvent(`${TYPE_LABELS[eliminado?.type] || 'Elemento'} eliminado: ${eliminado?.title || ''}`, 'success');

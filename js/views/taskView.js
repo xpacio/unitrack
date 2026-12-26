@@ -1,5 +1,5 @@
 import * as clipboard from '../clipboard.js';
-import { esc, escAttr, renderMarkdown, PRIORITY_LABELS, getTypeIcon, getFolderIcon, todayLocalStr } from '../helpers.js';
+import { esc, escAttr, renderMarkdown, PRIORITY_LABELS, getTypeIcon, getFolderIcon, getTaskStateIcon, getTaskStateLabel, renderTaskStateButtons, todayLocalStr } from '../helpers.js';
 import { TreeRenderer } from '../treeRenderer.js';
 
 export class TaskView {
@@ -49,9 +49,8 @@ export class TaskView {
     const _terminalEstados = ['completada', 'pagado', 'cancelada'];
     const _noEstado = ['note', 'carpeta'];
     const _hasEstado = !_noEstado.includes(item.type);
-    const _singleIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg>';
-    const _doneIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 12l5 5l10 -10"/><path d="M2 12l5 5m5 -5l5 -5"/></svg>';
-    const estadoIcon = _terminalEstados.includes(item.estado) ? _doneIcon : _singleIcon;
+    const estadoIcon = getTaskStateIcon(item.estado);
+    const estadoTitle = getTaskStateLabel(item.estado);
     const priorityLabel = { 1: 'Alta', 2: 'Media', 3: 'Baja' };
     const dateStr = item.fecha_inicio
       ? new Date(item.fecha_inicio).toLocaleDateString('es', { month: 'short', day: 'numeric' })
@@ -74,7 +73,7 @@ export class TaskView {
           ${dateStr ? `<span class="tree-date">${dateStr}</span>` : ''}
         </div>
         ${childCount > 0 ? `<span class="tree-count-badge">${childCount}</span>` : ''}
-        ${_hasEstado ? `<span class="tree-done-toggle estado-${item.estado}">${estadoIcon}</span>` : ''}
+        ${_hasEstado ? `<span class="tree-done-toggle estado-${item.estado}" title="Estado: ${estadoTitle} (clic para cambiar)">${estadoIcon}</span>` : ''}
         <span class="tree-toggle${isExpanded ? ' expanded' : ''}${!hasChildren ? ' leaf' : ''}">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18l6-6-6-6"/></svg>
         </span>
@@ -101,7 +100,7 @@ export class TaskView {
           const item = this.store.getById(row.dataset.id);
           if (item) {
             const _ciclos = {
-              task: { pendiente: 'en_curso', en_curso: 'completada', completada: 'pendiente' },
+              task: { pendiente: 'en_curso', en_curso: 'pausada', pausada: 'completada', completada: 'pendiente' },
               event: { pendiente: 'en_curso', en_curso: 'completada', completada: 'pendiente' },
               gasto: { pendiente: 'pagado', pagado: 'pendiente' },
               suscripcion: { activa: 'pausada', pausada: 'cancelada', cancelada: 'activa' },
@@ -121,7 +120,7 @@ export class TaskView {
                 }
               }
               item.updated = Date.now();
-              this.store.update(item, item.type === 'gasto' ? oldEstado : undefined);
+              this.store.update(item, oldEstado);
               this.render();
             }
           }
@@ -230,6 +229,38 @@ export class TaskView {
     const signal = controller.signal;
 
     panel.addEventListener('click', (e) => {
+      const estadoBtn = e.target.closest('.estado-opt[data-estado]');
+      if (estadoBtn) {
+        const detailGroup = estadoBtn.closest('#task-detail-estado');
+        if (detailGroup) {
+          if (item.type !== 'task' || item.estado === estadoBtn.dataset.estado) return;
+          const oldEstado = item.estado;
+          item.estado = estadoBtn.dataset.estado;
+          item.updated = Date.now();
+          this.store.update(item, oldEstado);
+          this.render();
+          this.openDetail(item);
+          return;
+        }
+        const editGroup = estadoBtn.closest('#task-edit-estado');
+        if (editGroup) {
+          editGroup.querySelectorAll('.estado-opt').forEach(b => {
+            const selected = b === estadoBtn;
+            b.classList.toggle('selected', selected);
+            b.setAttribute('aria-checked', selected ? 'true' : 'false');
+          });
+        }
+        return;
+      }
+
+      const priBtn = e.target.closest('.priority-opt');
+      if (priBtn) {
+        priBtn.closest('.priority-group')?.querySelectorAll('.priority-opt').forEach(b => {
+          b.classList.toggle('selected', b === priBtn);
+        });
+        return;
+      }
+
       const bc = e.target.closest('.bc-link');
       if (bc) {
         e.preventDefault();
@@ -299,7 +330,6 @@ export class TaskView {
 
   renderDetail(item) {
     const priorityLabel = { 1: 'Alta', 2: 'Media', 3: 'Baja' };
-    const estadoLabel = { pendiente: 'Pendiente', en_curso: 'En curso', completada: 'Completada' };
 
     const tags = item.tags?.length
       ? item.tags.map(t => `<span class="tag tag-clickable" data-tag="${esc(t)}">${esc(t)}</span>`).join('')
@@ -354,10 +384,8 @@ export class TaskView {
 
     return `
       <div class="panel-field"><label>Título</label><div class="panel-value-title">${estadoCheckbox}${esc(item.title)}</div></div>
-      <div style="display:flex;gap:12px;margin-bottom:16px;">
-        ${item.priority ? `<div class="panel-field" style="flex:1;margin-bottom:0;"><label>Prioridad</label><div><span class="tree-badge p-${item.priority}">${priorityLabel[item.priority]}</span></div></div>` : ''}
-        <div class="panel-field" style="flex:1;margin-bottom:0;"><label>Estado</label><div>${estadoLabel[item.estado] || item.estado}</div></div>
-      </div>
+      ${item.priority ? `<div class="panel-field"><label>Prioridad</label><div><span class="tree-badge p-${item.priority}">${priorityLabel[item.priority]}</span></div></div>` : ''}
+      <div class="panel-field"><label>Estado</label>${renderTaskStateButtons(item.estado, { id: 'task-detail-estado' })}</div>
       <div class="panel-field"><label>Fechas</label><div class="panel-value-date">${item.fecha_inicio || '—'} → ${item.fecha_fin || '—'}</div></div>
       <div class="panel-field"><label>Tags</label><div class="panel-value-tags">${tags}</div></div>
       <div class="panel-field"><label>Contenido</label><div class="markdown-preview">${renderMarkdown(item.content || '')}</div></div>
@@ -376,13 +404,7 @@ export class TaskView {
           <button class="priority-opt p-3 ${item.priority === 3 ? 'selected' : ''}" data-p="3">🟢 Baja</button>
         </div>
       </div>
-      <div class="panel-field"><label>Estado</label>
-        <select id="task-edit-estado">
-          <option value="pendiente" ${item.estado === 'pendiente' ? 'selected' : ''}>Pendiente</option>
-          <option value="en_curso" ${item.estado === 'en_curso' ? 'selected' : ''}>En curso</option>
-          <option value="completada" ${item.estado === 'completada' ? 'selected' : ''}>Completada</option>
-        </select>
-      </div>
+      <div class="panel-field"><label>Estado</label>${renderTaskStateButtons(item.estado, { id: 'task-edit-estado' })}</div>
       <div class="panel-field"><label>Fechas</label><div style="display:flex;gap:8px;"><input id="task-edit-fi" type="date" value="${item.fecha_inicio || ''}" style="flex:1;"><input id="task-edit-ff" type="date" value="${item.fecha_fin || ''}" style="flex:1;"></div></div>
       <div class="panel-field"><label>Tags</label><input id="task-edit-tags" type="text" value="${(item.tags || []).join(', ')}" placeholder="tag1, tag2, ..."></div>
       <div class="panel-field"><label>Contenido (Markdown)</label>
@@ -400,16 +422,17 @@ export class TaskView {
     document.getElementById('task-edit-save')?.addEventListener('click', () => {
       const title = document.getElementById('task-edit-title')?.value.trim();
       if (!title) { alert('El título es obligatorio'); return; }
+      const estadoAnterior = item.estado;
       const selPri = document.querySelector('#detail-panel .priority-opt.selected');
       item.title = title;
       item.priority = parseInt(selPri?.dataset.p || '2');
-      item.estado = document.getElementById('task-edit-estado')?.value || item.estado;
+      item.estado = document.querySelector('#task-edit-estado .estado-opt.selected')?.dataset.estado || item.estado;
       item.fecha_inicio = document.getElementById('task-edit-fi')?.value || '';
       item.fecha_fin = document.getElementById('task-edit-ff')?.value || '';
       const tagsRaw = document.getElementById('task-edit-tags')?.value || '';
       item.tags = tagsRaw.split(',').map(t => t.trim()).filter(Boolean);
       item.content = document.getElementById('task-edit-content')?.value || '';
-      this.store.update(item);
+      this.store.update(item, estadoAnterior);
       this.openDetail(item);
       this.render();
     });

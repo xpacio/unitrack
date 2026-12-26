@@ -107,6 +107,32 @@ export const ITEM_TYPES = {
 };
 
 export const PRIORITY_LABELS = { 1: 'Alta', 2: 'Media', 3: 'Baja' };
+export const TASK_STATES = [
+  { id: 'pendiente', label: 'Pendiente', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/></svg>' },
+  { id: 'en_curso', label: 'En curso', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5l11 7l-11 7z"/></svg>' },
+  { id: 'pausada', label: 'Pausada', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5v14M15 5v14"/></svg>' },
+  { id: 'completada', label: 'Completada', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg>' },
+];
+export const TASK_STATE_LABELS = Object.fromEntries(TASK_STATES.map(e => [e.id, e.label]));
+const _taskStateIcons = Object.fromEntries(TASK_STATES.map(e => [e.id, e.icon]));
+
+export function getTaskStateLabel(estado) {
+  return TASK_STATE_LABELS[estado] || estado || TASK_STATE_LABELS.pendiente;
+}
+
+export function getTaskStateIcon(estado) {
+  return _taskStateIcons[estado] || _taskStateIcons.pendiente;
+}
+
+export function renderTaskStateButtons(estado, opts = {}) {
+  const actual = TASK_STATE_LABELS[estado] ? estado : 'pendiente';
+  const idAttr = opts.id ? ` id="${opts.id}"` : '';
+  const extraClass = opts.className ? ` ${opts.className}` : '';
+  return `<div class="estado-group${extraClass}"${idAttr} role="radiogroup" aria-label="Estado">${TASK_STATES.map(opt => {
+    const selected = opt.id === actual;
+    return `<button type="button" class="estado-opt estado-${opt.id}${selected ? ' selected' : ''}" data-estado="${opt.id}" role="radio" aria-checked="${selected}" title="${opt.label}">${opt.icon}<span>${opt.label}</span></button>`;
+  }).join('')}</div>`;
+}
 export const TYPE_LABELS = {
   task: 'Tarea', note: 'Nota', event: 'Evento',
   suscripcion: 'Suscripción', gasto: 'Gasto', ahorro: 'Ahorro', carpeta: 'Carpeta',

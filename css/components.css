@@ -126,6 +126,37 @@
 .priority-opt.selected.p-2 { border-color: var(--priority-2); background: var(--priority-2-bg); color: var(--priority-2); }
 .priority-opt.selected.p-3 { border-color: var(--priority-3); background: var(--priority-3-bg); color: var(--priority-3); }
 
+.estado-group {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.estado-opt {
+  flex: 1 1 92px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 7px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all var(--transition);
+}
+
+.estado-opt svg { width: 14px; height: 14px; flex-shrink: 0; }
+.estado-opt:hover { border-color: var(--text-muted); }
+.estado-opt.selected.estado-pendiente { border-color: var(--text-secondary); background: var(--surface-hover); color: var(--text); }
+.estado-opt.selected.estado-en_curso { border-color: var(--primary); background: var(--primary-light); color: var(--primary); }
+.estado-opt.selected.estado-pausada { border-color: var(--warning); background: var(--warning-light); color: var(--warning); }
+.estado-opt.selected.estado-completada { border-color: var(--success); background: var(--success-light); color: var(--success); }
+
 .search-bar {
   position: relative;
   margin-bottom: 16px;

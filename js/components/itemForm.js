@@ -1,5 +1,5 @@
 import { createItem } from '../store.js';
-import { esc, escAttr, TYPE_LABELS } from '../helpers.js';
+import { esc, escAttr, TYPE_LABELS, renderTaskStateButtons } from '../helpers.js';
 import { logEvent } from '../logger.js';
 
 export class ItemForm {
@@ -128,6 +128,7 @@ export class ItemForm {
         <label>Estado</label>
         <select id="f-estado">
         </select>
+        <div id="f-estado-buttons"></div>
       </div>
       <div class="panel-field">
         <label>Contenido (Markdown)</label>
@@ -150,8 +151,18 @@ export class ItemForm {
 
   updateEstadoOptions(item) {
     const sel = this.body.querySelector('#f-estado');
-    if (!sel) return;
+    const buttons = this.body.querySelector('#f-estado-buttons');
+    if (!sel || !buttons) return;
     const type = this.body.querySelector('#f-type').value;
+    if (type === 'task') {
+      const estado = ['pendiente', 'en_curso', 'pausada', 'completada'].includes(item.estado) ? item.estado : 'pendiente';
+      sel.style.display = 'none';
+      sel.innerHTML = '';
+      buttons.innerHTML = renderTaskStateButtons(estado);
+      return;
+    }
+    buttons.innerHTML = '';
+    sel.style.display = '';
     let opts = [];
     if (type === 'suscripcion') {
       opts = ['activa', 'pausada', 'cancelada'];
@@ -164,8 +175,9 @@ export class ItemForm {
     } else {
       opts = ['pendiente', 'en_curso', 'completada'];
     }
+    const actual = opts.includes(item.estado) ? item.estado : opts[0];
     sel.innerHTML = opts.map(v =>
-      `<option value="${v}" ${(item.estado || opts[0]) === v ? 'selected' : ''}>${v.charAt(0).toUpperCase() + v.slice(1)}</option>`
+      `<option value="${v}" ${actual === v ? 'selected' : ''}>${v.charAt(0).toUpperCase() + v.slice(1)}</option>`
     ).join('');
   }
 
@@ -198,6 +210,15 @@ export class ItemForm {
 
   bindBodyEvents() {
     this.body.addEventListener('click', (e) => {
+      const estadoBtn = e.target.closest('#f-estado-buttons .estado-opt');
+      if (estadoBtn) {
+        this.body.querySelectorAll('#f-estado-buttons .estado-opt').forEach(b => {
+          const selected = b === estadoBtn;
+          b.classList.toggle('selected', selected);
+          b.setAttribute('aria-checked', selected ? 'true' : 'false');
+        });
+        return;
+      }
       if (e.target.id === 'f-prod-add') {
         const tbody = this.body.querySelector('#f-prod-table tbody');
         if (!tbody) return;
@@ -293,6 +314,9 @@ export class ItemForm {
       ? childrenData.reduce((s, p) => s + (p.cantidad * p.precio_unitario), 0)
       : montoUser;
 
+    const estadoSeleccionado = type === 'task'
+      ? (this.body.querySelector('#f-estado-buttons .estado-opt.selected')?.dataset.estado || 'pendiente')
+      : this.body.querySelector('#f-estado').value;
     const base = {
       type,
       title,
@@ -302,7 +326,7 @@ export class ItemForm {
       priority,
       fecha_inicio: type === 'ahorro' ? '' : this.body.querySelector('#f-fecha-inicio').value,
       fecha_fin: type === 'ahorro' || type === 'gasto' ? '' : this.body.querySelector('#f-fecha-fin').value,
-      estado: (type === 'note' || type === 'carpeta') ? null : this.body.querySelector('#f-estado').value,
+      estado: (type === 'note' || type === 'carpeta') ? null : estadoSeleccionado,
       monto,
       periodicidad: type === 'suscripcion' ? this.body.querySelector('#f-periodicidad').value : null,
       meta: type === 'ahorro' ? parseFloat(this.body.querySelector('#f-meta').value) || 0 : 0,
@@ -313,7 +337,7 @@ export class ItemForm {
       const existing = this.store.getById(this.currentId);
       const estadoAnterior = existing.estado;
       Object.assign(existing, base, { id: this.currentId });
-      this.store.update(existing, type === 'gasto' ? estadoAnterior : undefined);
+      this.store.update(existing, (type === 'gasto' || type === 'task') ? estadoAnterior : undefined);
     } else {
       const parent = createItem(base);
       if (type === 'gasto' && childrenData.length > 0) {
