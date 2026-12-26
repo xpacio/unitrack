@@ -1,11 +1,6 @@
 import { Store } from './store.js';
 import { Auth } from './auth.js';
-import { ItemForm } from './components/itemForm.js';
-import { QuickCapture } from './components/quickCapture.js';
 import { TaskView } from './views/taskView.js';
-import { NoteView } from './views/noteView.js';
-import { TimelineView } from './views/timelineView.js';
-import { FinanzaView } from './views/finanzaView.js';
 import { esc, escAttr, montoGastoArbol, getTypeIcon } from './helpers.js';
 import * as clipboard from './clipboard.js';
 import { initAuthUI } from './authUI.js';
@@ -19,7 +14,78 @@ function onSave() {
 }
 
 let form = null;
-let quickCapture = null;
+let formPromise = null;
+const lazyForm = {
+  currentType: 'task',
+  parentId: null,
+  open(data = null) {
+    ensureForm()
+      .then((formInstance) => {
+        formInstance.currentType = lazyForm.currentType;
+        formInstance.parentId = lazyForm.parentId;
+        formInstance.open(data);
+      })
+      .catch(() => {});
+  },
+};
+
+const VIEW_LOADERS = {
+  notes: { load: () => import('./views/noteView.js'), exportName: 'NoteView' },
+  timeline: { load: () => import('./views/timelineView.js'), exportName: 'TimelineView' },
+  finanzas: { load: () => import('./views/finanzaView.js'), exportName: 'FinanzaView' },
+};
+const viewPromises = {};
+let viewSwitchToken = 0;
+
+function ensureForm() {
+  if (form) return Promise.resolve(form);
+  if (!formPromise) {
+    formPromise = import('./components/itemForm.js')
+      .then(({ ItemForm }) => {
+        form = new ItemForm(store, onSave);
+        return form;
+      })
+      .catch((err) => {
+        formPromise = null;
+        logEvent('No se pudo cargar el formulario.', 'error', 'form-load-error');
+        throw err;
+      });
+  }
+  return formPromise;
+}
+
+async function ensureView(view) {
+  if (views[view]) return views[view];
+  if (view === 'tasks' || !VIEW_LOADERS[view]) return null;
+  if (!viewPromises[view]) {
+    const config = VIEW_LOADERS[view];
+    viewPromises[view] = config.load()
+      .then((module) => {
+        const ViewClass = module[config.exportName];
+        if (!ViewClass) throw new Error(`Vista no disponible: ${view}`);
+        if (!views[view]) views[view] = new ViewClass(store, lazyForm, showTagResults);
+        return views[view];
+      })
+      .catch((err) => {
+        viewPromises[view] = null;
+        throw err;
+      });
+  }
+  return viewPromises[view];
+}
+
+function prefetchModules() {
+  const importAll = () => {
+    import('./components/itemForm.js').catch(() => {});
+    for (const config of Object.values(VIEW_LOADERS)) config.load().catch(() => {});
+  };
+  if (typeof window.requestIdleCallback === 'function') {
+    window.requestIdleCallback(importAll, { timeout: 2500 });
+  } else {
+    setTimeout(importAll, 1200);
+  }
+}
+
 let currentView = null;
 const views = {};
 const logListEl = document.getElementById('log-list');
@@ -224,18 +290,14 @@ window.addEventListener('sync-status-changed', (event) => {
 });
 
 async function initApp() {
+  setBootStage(1);
   logEvent('Preparando datos locales…', 'info');
   store = new Store({ noSeed: true, getCsrfToken: () => auth.getCsrfToken() });
   logEvent('Espacio local listo.', 'success');
   clipboard.init(store);
-  form = new ItemForm(store, onSave);
-  quickCapture = new QuickCapture(store, onSave);
 
-  views.tasks = new TaskView(store, form, showTagResults);
-  views.notes = new NoteView(store, form, showTagResults);
-  views.timeline = new TimelineView(store, form, showTagResults);
-  views.finanzas = new FinanzaView(store, form, showTagResults);
-
+  setBootStage(2);
+  views.tasks = new TaskView(store, lazyForm, showTagResults);
   currentView = views.tasks;
 
   document.querySelectorAll('.nav-btn, .bottom-nav-btn').forEach(btn => {
@@ -244,9 +306,9 @@ async function initApp() {
 
   const viewDefaultType = { tasks: 'task', notes: 'note', timeline: 'event', finanzas: 'gasto' };
   document.getElementById('btn-add').addEventListener('click', () => {
-    form.currentType = viewDefaultType[getActiveView()] || 'task';
-    form.parentId = null;
-    form.open(null);
+    lazyForm.currentType = viewDefaultType[getActiveView()] || 'task';
+    lazyForm.parentId = null;
+    lazyForm.open(null);
   });
 
   document.getElementById('btn-search')?.addEventListener('click', showGlobalSearch);
@@ -292,7 +354,7 @@ async function initApp() {
     }
   });
 
-  document.getElementById('tag-results').addEventListener('click', (e) => {
+  document.getElementById('tag-results').addEventListener('click', async (e) => {
     const item = e.target.closest('[data-item-id]');
     if (item) {
       const id = item.dataset.itemId;
@@ -303,8 +365,8 @@ async function initApp() {
         suscripcion: 'finanzas', gasto: 'finanzas', ahorro: 'finanzas'
       };
       const view = viewMap[data.type] || 'tasks';
-      switchView(view);
-      views[view]?.openDetail?.(data);
+      const targetView = await switchView(view);
+      if (targetView) targetView.openDetail?.(data);
     }
   });
 
@@ -312,6 +374,23 @@ async function initApp() {
   updateBrandStatus(store.getSyncStatus());
 
   currentView.render();
+  setBootStage(3);
+  prefetchModules();
+}
+
+const BOOT_STEP_LABELS = ['Verificando sesión', 'Preparando datos locales', 'Preparando la vista', 'Listo'];
+function setBootStage(step) {
+  const loader = document.getElementById('boot-loader');
+  if (!loader) return;
+  const steps = [...loader.querySelectorAll('.boot-step')];
+  steps.forEach((el, index) => {
+    el.classList.toggle('is-on', index < step);
+    el.classList.toggle('is-active', index === step);
+  });
+  const done = step >= steps.length;
+  loader.classList.toggle('is-done', done);
+  const label = done ? 'Listo' : (BOOT_STEP_LABELS[step] || 'Cargando UniTrack');
+  document.getElementById('boot-screen')?.setAttribute('aria-label', label);
 }
 
 function hideBootScreen() {
@@ -319,6 +398,7 @@ function hideBootScreen() {
 }
 
 function showApp() {
+  setBootStage(4);
   hideBootScreen();
   document.getElementById('view-auth').classList.add('hidden');
   document.getElementById('app').classList.remove('hidden');
@@ -344,18 +424,42 @@ function getActiveView() {
   return active?.dataset.view || 'tasks';
 }
 
-function switchView(view) {
-  document.getElementById('tag-results').classList.add('hidden');
+async function switchView(view) {
+  const targetContainer = document.getElementById(`view-${view}`);
+  if (!targetContainer) return null;
+  const token = ++viewSwitchToken;
+  const needsLoad = !views[view];
+  const tagResults = document.getElementById('tag-results');
+
   document.querySelectorAll('.nav-btn, .bottom-nav-btn').forEach(b => b.classList.remove('active'));
   document.querySelector(`.nav-btn[data-view="${view}"]`)?.classList.add('active');
   document.querySelector(`.bottom-nav-btn[data-view="${view}"]`)?.classList.add('active');
   document.querySelectorAll('.view-container').forEach(c => c.classList.add('hidden'));
-  document.getElementById(`view-${view}`).classList.remove('hidden');
-  document.getElementById('detail-panel').classList.remove('open');
+  targetContainer.classList.remove('hidden');
+  document.getElementById('detail-panel')?.classList.remove('open');
+  if (tagResults && tagResults !== targetContainer) tagResults.classList.add('hidden');
+  if (needsLoad) {
+    targetContainer.innerHTML = '<div class="view-loading" role="status">Cargando vista…</div>';
+  }
+
+  let viewObj;
+  try {
+    viewObj = await ensureView(view);
+  } catch (err) {
+    console.error('Error al cargar vista:', err);
+    if (token === viewSwitchToken) {
+      targetContainer.innerHTML = '<p class="view-load-error" role="alert">No se pudo cargar la vista.</p>';
+      logEvent('No se pudo cargar la vista.', 'error', 'view-load-error');
+    }
+    return null;
+  }
+  if (token !== viewSwitchToken || !viewObj) return null;
+
   currentView?.setActive?.(false);
-  currentView = views[view];
+  currentView = viewObj;
   currentView.setActive?.(true);
   currentView.render();
+  return viewObj;
 }
 
 const searchState = {
@@ -472,7 +576,7 @@ function renderSearchResults(q) {
   document.getElementById('search-results').innerHTML = html;
 
   document.querySelectorAll('.search-result-item').forEach(el => {
-    el.addEventListener('click', () => {
+    el.addEventListener('click', async () => {
       const id = el.dataset.itemId;
       const item = store.getById(id);
       if (!item) return;
@@ -492,11 +596,9 @@ function renderSearchResults(q) {
       const view = viewMap[item.type] || 'tasks';
 
       container?.classList.add('hidden');
-      switchView(view);
-
-      const viewObj = views[view];
-      if (viewObj && typeof viewObj.openDetail === 'function') {
-        viewObj.openDetail(item);
+      const targetView = await switchView(view);
+      if (targetView && typeof targetView.openDetail === 'function') {
+        targetView.openDetail(item);
       }
     });
   });
@@ -639,7 +741,6 @@ function initAppRef() {
 }
 
 async function onAuthenticated() {
-  showApp();
   if (store) {
     store.clear();
   }
@@ -647,9 +748,12 @@ async function onAuthenticated() {
   if (!store) {
     await initApp();
   } else {
+    showApp();
     await store.sync({ initial: true });
     currentView?.render();
+    return;
   }
+  showApp();
 }
 
 async function resetApp() {
@@ -761,6 +865,7 @@ async function handleResetToken(token) {
 
 document.addEventListener('DOMContentLoaded', async () => {
   setupLogUI();
+  setBootStage(0);
   const params = new URLSearchParams(window.location.search);
   const resetToken = params.get('reset_token');
 
@@ -780,6 +885,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       resetApp();
     }
   } else {
+    setBootStage(4);
     showAuth();
   }
 });

@@ -8,34 +8,72 @@
   inset: 0;
   z-index: 1000;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 14px;
   background: var(--bg);
 }
 #boot-screen.hidden { display: none; }
-.boot-ribbon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 12px 32px;
+.boot-loader {
+  display: flex;
+  gap: 8px;
+  padding: 14px 16px;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: 14px;
+  background: linear-gradient(180deg, var(--surface) 0%, var(--bg) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.9),
+    0 14px 34px -18px rgba(15,23,42,.35);
+}
+.boot-step {
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 10px;
   background: var(--surface);
-  box-shadow: var(--shadow);
+  color: var(--text-muted);
+  transition: color .18s ease, background .18s ease, border-color .18s ease, box-shadow .18s ease;
+}
+.boot-step svg { width: 24px; height: 24px; display: block; }
+.boot-step.is-on {
+  color: var(--primary);
+  background: var(--primary-light);
+  border-color: rgba(67, 97, 238, .32);
+  box-shadow:
+    0 0 0 1px rgba(67, 97, 238, .14),
+    0 8px 16px -10px rgba(67, 97, 238, .75);
+}
+.boot-step.is-active {
+  color: var(--primary);
+  background: var(--primary-light);
+  border-color: var(--primary);
+  animation: boot-step-blink .6s ease-in-out infinite;
+}
+@keyframes boot-step-blink {
+  0%, 100% {
+    opacity: 1;
+    box-shadow: 0 0 0 1px rgba(67, 97, 238, .24), 0 8px 18px -10px rgba(67, 97, 238, .85);
+  }
+  50% { opacity: .35; box-shadow: none; }
+}
+.boot-loader.is-done .boot-step { animation: boot-step-flash .35s ease-out; }
+@keyframes boot-step-flash {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.1); }
+  100% { transform: scale(1); }
 }
 .boot-brand {
-  font-size: 22px;
+  font-size: 18px;
   font-weight: 700;
-  letter-spacing: -0.4px;
+  letter-spacing: -0.3px;
   color: var(--primary);
-  animation: boot-brand-pulse 1.2s ease-in-out infinite;
-}
-@keyframes boot-brand-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.35; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .boot-brand { animation: none; }
+  .boot-step.is-active { animation: none; opacity: 1; }
+  .boot-loader.is-done .boot-step { animation: none; }
 }
 
 .landing {

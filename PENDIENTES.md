@@ -38,28 +38,23 @@ Este archivo conserva el análisis y las decisiones propuestas para no depender 
 - `← Volver` oculta el panel y vuelve a renderizar la vista activa (`getActiveView()` / `currentView.render()`).
 - Al implementar carga diferida, el clic de resultado y `showTagResults()` deberán esperar la carga de la vista destino antes de `openDetail()`.
 
-## 2. Carga diferida + loader visual
+## 2. Carga diferida + loader visual — RESUELTO (2026-12-26)
 
-### Análisis actual
+### Análisis previo
 
-- `index.html` carga un solo módulo `js/app.js`; `app.js` importa estáticamente los 17 módulos (~193 KB de JS crudo; prod no sirve gzip/brotli).
+- `index.html` cargaba un solo módulo `js/app.js`; `app.js` importaba estáticamente los 17 módulos (~193 KB de JS crudo; prod no sirve gzip/brotli).
 - Núcleo + tareas (~107 KB): `app.js`, `auth.js`, `authUI.js`, `helpers.js`, `logger.js`, `store.js`, `persistence.js`, `syncEngine.js`, `clipboard.js`, `treeRenderer.js`, `views/taskView.js`.
 - Diferibles (~76.5 KB): `views/finanzaView.js` (29.8 KB), `components/itemForm.js` (20.4 KB), `views/timelineView.js` (14.1 KB), `views/noteView.js` (12.2 KB).
-- No necesario al inicio: `components/quickCapture.js` + `quickCaptureParser.js` (~9.4 KB). El FAB está oculto en HTML/CSS; `initApp()` aún lo construye.
+- No necesario al inicio: `components/quickCapture.js` + `quickCaptureParser.js` (~9.4 KB). El FAB está oculto en HTML/CSS.
 
-### Propuesta
+### Implementación aplicada
 
-- Cargar núcleo + Tareas primero; mantener el boot actual mientras `auth.checkSession()` y la carga local terminan.
-- Convertir a `import()` dinámico las vistas Notas, Timeline y Finanzas; cargar `ItemForm` bajo demanda. Pasar `form`/dependencias a las vistas al construirlas.
-- Hacer `switchView()`, resultados de búsqueda y tags tolerantes a carga asíncrona (esperar módulo antes de `openDetail()`; evitar carreras si el usuario cambia de vista rápido).
-- Quitar `QuickCapture` del arranque o cargarlo solo si se vuelve a habilitar.
-- Alternativa: precargar con `requestIdleCallback` después del primer render, sin bloquear el arranque.
-
-### Loader visual (idea del usuario, no copiar demo)
-
-- El archivo `/tmp/opencode/deepseek_html_20261226_047851.html` (~8.9 KB con demo/controles) es solo una referencia visual; CSS/JS limpio sería ~2-3 KB inline.
-- Es barato como capa visual, pero solo vale la pena si los iconos/etapas se ligan a eventos reales: sesión, datos locales, sincronización y vista inicial lista. Sin loop falso, sin controles de demo y sin promesas de progreso que no existan.
-- Si al integrar carga diferida no aporta información real, descartarlo y conservar la cinta de boot actual (`#boot-screen`).
+- `js/app.js` importa estáticamente solo el núcleo y `TaskView`. `NoteView`, `TimelineView`, `FinanzaView` e `ItemForm` se cargan con `import()` dinámico al primer uso (`ensureView()`, `ensureForm()`); `lazyForm` es el facade síncrono que usan las vistas para abrir el formulario cuando el módulo termine de cargar.
+- `switchView()` es asíncrono, muestra `Cargando vista…` en el contenedor destino mientras carga el módulo, usa `viewSwitchToken` para descartar cargas viejas si el usuario cambia de vista y devuelve la vista lista o `null`. Los clics de resultados de búsqueda y de tags esperan la vista antes de `openDetail()`. Si el módulo falla, muestra `No se pudo cargar la vista.` y registra el error en el log.
+- `prefetchModules()` precarga en tiempo libre (`requestIdleCallback` con fallback a timeout) los módulos diferidos después del primer render.
+- `QuickCapture` dejó de importarse e instanciarse en el arranque; el FAB sigue oculto y los archivos se conservan.
+- El loader de boot reemplazó la cinta simple por cuatro iconos Tabler (`session`, `local`, `view`, `ready`) conectados a eventos reales (`setBootStage`): verificación de sesión, carga de `Store`, construcción/render de `TaskView` y app lista. Sin loop falso ni controles de demo; `initApp()` termina antes de que `showApp()` oculte el boot en el arranque inicial. CSS en `css/auth.css`, con `prefers-reduced-motion`.
+- `css/base.css`: estilos de `.view-loading` y `.view-load-error`.
 
 ## 3. Archivo de más de 3 meses
 
@@ -108,3 +103,4 @@ Este archivo conserva el análisis y las decisiones propuestas para no depender 
 
 - 2026-12-26: documentado el análisis anterior; pendiente implementar los puntos 2-4.
 - 2026-12-26: resuelto el punto 1 (bug de tags): `#tag-results` movido dentro de `#app` y mapeo de tipos a su vista real, incluido Finanzas.
+- 2026-12-26: resuelto el punto 2: carga diferida de Notas/Timeline/Finanzas/ItemForm, switchView asíncrono con token de carrera, y loader de boot de 4 pasos ligado a eventos reales.
