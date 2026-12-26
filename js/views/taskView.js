@@ -1,5 +1,5 @@
 import * as clipboard from '../clipboard.js';
-import { esc, escAttr, renderMarkdown, PRIORITY_LABELS, getTypeIcon, getFolderIcon, getTaskStateIcon, getTaskStateLabel, renderTaskStateButtons, todayLocalStr } from '../helpers.js';
+import { esc, escAttr, renderMarkdown, PRIORITY_LABELS, getTypeIcon, getFolderIcon, getTaskStateIcon, getTaskStateLabel, renderTaskStateButtons, todayLocalStr, esElementoArchivado } from '../helpers.js';
 import { TreeRenderer } from '../treeRenderer.js';
 
 export class TaskView {
@@ -9,7 +9,7 @@ export class TaskView {
     this.onTagClick = onTagClick;
     this.container = document.getElementById('view-tasks');
     this.currentDetailId = null;
-    this.tree = new TreeRenderer(store, ['carpeta', 'task']);
+    this.tree = new TreeRenderer(store, ['carpeta', 'task'], (item) => !esElementoArchivado(item));
     this.render();
   }
 
@@ -19,11 +19,13 @@ export class TaskView {
       if (a.type !== 'carpeta' && b.type === 'carpeta') return 1;
       return (a.priority ?? 2) - (b.priority ?? 2);
     });
+    const archivedCount = this.store.items.filter(item => esElementoArchivado(item)).length;
     this.container.innerHTML = `
       <div class="tree-root" id="task-tree">
         ${treeHtml}
       </div>
-      ${treeHtml.trim() === '' ? this.emptyState() : ''}
+      ${archivedCount > 0 ? `<p class="archive-hint">${archivedCount} tarea${archivedCount !== 1 ? 's' : ''} archivada${archivedCount !== 1 ? 's' : ''} · consúltala${archivedCount !== 1 ? 's' : ''} con la lupa</p>` : ''}
+      ${treeHtml.trim() === '' ? this.emptyState(archivedCount > 0) : ''}
     `;
     this.attachEvents();
   }
@@ -152,9 +154,10 @@ export class TaskView {
       `<span class="bc-link" data-id="${a.id}">${esc(a.title)}</span>`
     ).join(' › ');
 
+    const archivedMark = esElementoArchivado(item) ? ' <span class="archive-badge">Archivado</span>' : '';
     title.innerHTML = breadcrumb
-      ? `<span style="font-size:13px;color:var(--text-secondary);font-weight:400;">${breadcrumb} › </span><span style="font-weight:600;">${esc(item.title)}</span>`
-      : esc(item.title);
+      ? `<span style="font-size:13px;color:var(--text-secondary);font-weight:400;">${breadcrumb} › </span><span style="font-weight:600;">${esc(item.title)}</span>${archivedMark}`
+      : `${esc(item.title)}${archivedMark}`;
 
     body.innerHTML = this.renderDetail(item);
     const pegCnt = clipboard.getCutCount();
@@ -447,11 +450,11 @@ export class TaskView {
     });
   }
 
-  emptyState() {
+  emptyState(hasArchived = false) {
     return `<div class="empty-state">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>
-      <h3>No hay tareas</h3>
-      <p>Crea tu primera tarea con el botón +</p>
+      <h3>No hay tareas recientes</h3>
+      <p>${hasArchived ? 'Las tareas de hace más de 3 meses están archivadas; búscalas con la lupa' : 'Crea tu primera tarea con el botón +'}</p>
     </div>`;
   }
 }

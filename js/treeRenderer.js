@@ -1,13 +1,15 @@
 export class TreeRenderer {
-  constructor(store, allowedTypes = null) {
+  constructor(store, allowedTypes = null, itemFilter = null) {
     this.store = store;
     this.allowedTypes = allowedTypes ? new Set(allowedTypes) : null;
+    this.itemFilter = itemFilter;
     this._expanded = new Set();
     this._childrenByParent = new Map();
   }
 
   _permitido(item) {
-    return !this.allowedTypes || this.allowedTypes.has(item.type);
+    return (!this.allowedTypes || this.allowedTypes.has(item.type))
+      && (!this.itemFilter || this.itemFilter(item));
   }
 
   // Una carpeta solo aparece en la vista si está vacía o contiene algún

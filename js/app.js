@@ -1,7 +1,7 @@
 import { Store } from './store.js';
 import { Auth } from './auth.js';
 import { TaskView } from './views/taskView.js';
-import { esc, escAttr, montoGastoArbol, getTypeIcon } from './helpers.js';
+import { esc, escAttr, montoGastoArbol, getTypeIcon, esElementoArchivado } from './helpers.js';
 import * as clipboard from './clipboard.js';
 import { initAuthUI } from './authUI.js';
 import { logEvent } from './logger.js';
@@ -562,10 +562,11 @@ function renderSearchResults(q) {
         : '';
       const priorityClass = item.priority ? ` p-${item.priority}` : '';
       const typeIcon = getTypeIcon(item.type);
+      const archivedMark = esElementoArchivado(item) ? ' <span class="archive-badge">Archivado</span>' : '';
       html += `<div class="search-result-item" data-item-id="${item.id}">
         ${typeIcon ? `<span class="tree-type-icon${priorityClass}">${typeIcon}</span>` : ''}
         <div style="flex:1;min-width:0;">
-          <div style="font-weight:500;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${viewedMark}${esc(item.title)}</div>
+          <div style="font-weight:500;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${viewedMark}${esc(item.title)}${archivedMark}</div>
           ${preview ? `<div style="font-size:12px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(preview)}</div>` : ''}
         </div>
         ${monto ? `<span style="font-size:13px;font-weight:600;flex-shrink:0;">$${Number(monto).toLocaleString('es-MX',{minimumFractionDigits:2})}</span>` : ''}
@@ -635,11 +636,12 @@ function showTagResults(tag) {
     const preview = (item.content || '').replace(/[#*`\[\]]/g, '').trim().slice(0, 100);
     const priorityClass = item.priority ? ` p-${item.priority}` : '';
     const typeIcon = getTypeIcon(item.type);
+    const archivedMark = esElementoArchivado(item) ? ' <span class="archive-badge">Archivado</span>' : '';
     return `
       <div class="tag-result-item" data-item-id="${item.id}">
         ${typeIcon ? `<span class="tree-type-icon${priorityClass}">${typeIcon}</span>` : ''}
         <div style="flex:1;min-width:0;">
-          <div style="font-weight:500;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(item.title)}</div>
+          <div style="font-weight:500;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(item.title)}${archivedMark}</div>
           ${preview ? `<div style="font-size:12px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(preview)}</div>` : ''}
         </div>
       </div>

@@ -24,6 +24,23 @@ export function avanzarPeriodoSuscripcion(fecha, periodicidad) {
   return formatDateInput(next);
 }
 
+export function fechaCorteArchivo(now = new Date()) {
+  const mesDestino = now.getMonth() - 3;
+  const ultimoDia = new Date(now.getFullYear(), mesDestino + 1, 0).getDate();
+  const corte = new Date(now.getFullYear(), mesDestino, Math.min(now.getDate(), ultimoDia));
+  return formatDateInput(corte);
+}
+
+// Una tarea solo se archiva cuando está completada y su fecha de referencia
+// (fin, inicio o última actualización) quedó antes del corte de 3 meses.
+export function esElementoArchivado(item, now = new Date()) {
+  if (!item || item.type !== 'task' || item.estado !== 'completada') return false;
+  let ref = item.fecha_fin || item.fecha_inicio || '';
+  if (!ref && item.updated) ref = formatDateInput(new Date(item.updated));
+  if (!/^\d{4}-\d{2}-\d{2}/.test(ref)) return false;
+  return ref.slice(0, 10) < fechaCorteArchivo(now);
+}
+
 export function esc(s) {
   if (typeof s !== 'string') return '';
   const div = document.createElement('div');

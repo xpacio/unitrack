@@ -1,4 +1,4 @@
-import { todayLocalStr, parseLocalDate, formatDateInput, avanzarPeriodoSuscripcion, importeGasto, propioGasto, hijosGasto, montoGastoArbol, TYPE_LABELS } from './helpers.js';
+import { todayLocalStr, parseLocalDate, formatDateInput, avanzarPeriodoSuscripcion, importeGasto, propioGasto, hijosGasto, montoGastoArbol, TYPE_LABELS, esElementoArchivado } from './helpers.js';
 import { logEvent } from './logger.js';
 import { Persistence } from './persistence.js';
 import { SyncEngine } from './syncEngine.js';
@@ -578,6 +578,10 @@ export class Store {
 
   getByTag(tag) {
     return this.items.filter(i => i.tags && i.tags.some(t => t.toLowerCase() === tag.toLowerCase()));
+  }
+
+  esArchivado(item, now = new Date()) {
+    return esElementoArchivado(item, now);
   }
 
   getAllTags() {

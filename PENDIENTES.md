@@ -56,21 +56,20 @@ Este archivo conserva el análisis y las decisiones propuestas para no depender 
 - El loader de boot reemplazó la cinta simple por cuatro iconos Tabler (`session`, `local`, `view`, `ready`) conectados a eventos reales (`setBootStage`): verificación de sesión, carga de `Store`, construcción/render de `TaskView` y app lista. Sin loop falso ni controles de demo; `initApp()` termina antes de que `showApp()` oculte el boot en el arranque inicial. CSS en `css/auth.css`, con `prefers-reduced-motion`.
 - `css/base.css`: estilos de `.view-loading` y `.view-load-error`.
 
-## 3. Archivo de más de 3 meses
+## 3. Archivo de más de 3 meses — RESUELTO (2026-12-26)
 
-### Regla propuesta
+### Regla aplicada
 
-- Filtro **calculado** (sin columna ni migración): un elemento se considera archivado cuando es antiguo respecto a hoy (3 meses calendario) y ya no está activo.
-- Tareas activas (`pendiente`, `en_curso`, `pausada`) siempre visibles aunque sean viejas; se archivan tareas terminadas (`completada`) antiguas. Evaluar incluir después notas/eventos; no aplica a finanzas.
-- Fecha de referencia propuesta para tareas: `fecha_fin || fecha_inicio || updated`; para notas/eventos: `fecha_inicio || updated` (confirmar al implementar).
-- Los archivados no aparecen en el árbol normal de Tareas. `TreeRenderer` ya reancla hijos visibles de padres ocultos, por lo que un hijo activo de un padre archivado sigue visible.
-- `Store.search()` ya recorre todos los `this.items`; los archivados siguen siendo encontrables y se marcan con “Archivado” en el resultado/detalle. El clic en tags que incluya archivados también debe mostrar la marca.
-- Posible sección/aviso “Archivado” en el detalle y contador de archivados; no crear una vista de navegación aparte si solo se consulta por búsqueda.
+- Filtro **calculado** (sin columna ni migración): `fechaCorteArchivo()` = hoy menos 3 meses calendario (ajustado a fin de mes) y `esElementoArchivado(item, now)` = tarea en estado `completada` con fecha de referencia anterior al corte. Fecha de referencia: `fecha_fin || fecha_inicio || updated`.
+- Tareas activas (`pendiente`, `en_curso`, `pausada`) siempre visibles aunque sean viejas. Solo se archivan tareas completadas; notas, eventos y finanzas quedan igual (se puede extender después si hace falta).
+- `TreeRenderer` acepta un tercer argumento `itemFilter`; `TaskView` lo usa para ocultar archivadas. Los hijos activos de un padre archivado se reanclan a su ancestro visible. Carpetas vacías se conservan; una carpeta cuyos únicos hijos son archivados se oculta.
+- Los archivados no aparecen en el árbol normal de Tareas. `Store.search()` sigue recorriendo todos los `this.items`; resultados de búsqueda, resultados de tags y el detalle de tarea muestran la insignia `Archivado`.
+- El árbol muestra un aviso discreto con el número de tareas archivadas y el detalle vacío indica que se consulten con la lupa.
 
-### Pendiente de confirmar
+### Pendiente / posible extensión
 
-- Si “3 meses” es calendario o 90 días. Se propone calendario.
-- Si el archivo aplica solo a tareas (mínimo recomendado) o también a notas/eventos/timeline.
+- Si se quiere archivar también notas/eventos, extender `esElementoArchivado()` y pasar el filtro a `NoteView`/`TimelineView`.
+- Confirmar si el usuario prefiere otra fecha de referencia (p. ej. fecha de finalización) o 90 días fijos en lugar de 3 meses calendario.
 
 ## 4. Sección de inversión
 
@@ -104,3 +103,4 @@ Este archivo conserva el análisis y las decisiones propuestas para no depender 
 - 2026-12-26: documentado el análisis anterior; pendiente implementar los puntos 2-4.
 - 2026-12-26: resuelto el punto 1 (bug de tags): `#tag-results` movido dentro de `#app` y mapeo de tipos a su vista real, incluido Finanzas.
 - 2026-12-26: resuelto el punto 2: carga diferida de Notas/Timeline/Finanzas/ItemForm, switchView asíncrono con token de carrera, y loader de boot de 4 pasos ligado a eventos reales.
+- 2026-12-26: resuelto el punto 3: archivo calculado de tareas completadas con más de 3 meses; ocultas del árbol, buscables y marcadas como `Archivado` en búsqueda/tags/detalle.
