@@ -1,4 +1,6 @@
 import * as clipboard from '../clipboard.js';
+import { capturarRecibo } from '../components/ocrGasto.js';
+import { contar as contarRecibosPendientes } from '../ocrQueue.js';
 import { todayLocalStr, parseLocalDate, esc, escAttr, renderMarkdown, importeGasto, propioGasto, hijosGasto, montoGastoArbol, esGastoPagado, getTaskStateIcon, getTypeIcon, calcularMetricasInversion } from '../helpers.js';
 
 export class FinanzaView {
@@ -9,6 +11,31 @@ export class FinanzaView {
     this.container = document.getElementById('view-finanzas');
     this._delegateEvents();
     this.render();
+    window.addEventListener('ocr-cola-cambio', (e) => {
+      this._actualizarRecibosPendientes(e.detail?.count ?? 0);
+    });
+  }
+
+  _actualizarRecibosPendientes(count) {
+    const badge = this.container.querySelector('#fz-ocr-pendientes');
+    if (!badge) return;
+    badge.textContent = count > 0 ? String(count) : '';
+    badge.classList.toggle('hidden', count <= 0);
+    badge.title = count > 0 ? `${count} recibo${count > 1 ? 's' : ''} pendiente${count > 1 ? 's' : ''} en cola` : '';
+  }
+
+  async _capturarRecibo(file) {
+    const btn = this.container.querySelector('#fz-ocr-capturar');
+    const label = this.container.querySelector('#fz-ocr-btn-label');
+    if (btn) btn.disabled = true;
+    if (label) label.textContent = 'Leyendo recibo…';
+    try {
+      await capturarRecibo(file);
+    } finally {
+      if (btn) btn.disabled = false;
+      if (label) label.textContent = 'Capturar recibo';
+      this._actualizarRecibosPendientes(await contarRecibosPendientes());
+    }
   }
 
   // Hijos gasto directos de un ítem (los productos de un gasto compuesto).
@@ -43,12 +70,22 @@ export class FinanzaView {
 
     html += `</div>`;
     this.container.innerHTML = html;
+    contarRecibosPendientes()
+      .then((count) => this._actualizarRecibosPendientes(count))
+      .catch(() => {});
   }
 
   renderResumen(totales) {
     return `
       <div class="fz-resumen">
-        <h2 class="fz-section-title">Resumen del mes</h2>
+        <div class="fz-section-head">
+          <h2 class="fz-section-title">Resumen del mes</h2>
+          <button class="btn btn-secondary fz-ocr-btn" id="fz-ocr-capturar" type="button">
+            <span id="fz-ocr-btn-label">Capturar recibo</span>
+            <span id="fz-ocr-pendientes" class="fz-ocr-pendientes hidden"></span>
+          </button>
+        </div>
+        <input type="file" id="fz-ocr-file" accept="image/*" capture="environment" hidden>
         <div class="fz-cards">
           <div class="fz-card">
             <span class="fz-card-label">Suscripciones</span>
@@ -227,6 +264,11 @@ export class FinanzaView {
         return;
       }
 
+      if (e.target.closest('#fz-ocr-capturar')) {
+        this.container.querySelector('#fz-ocr-file')?.click();
+        return;
+      }
+
       const payBtn = e.target.closest('.fz-pay-btn');
       if (payBtn) {
         const item = this.store.getById(payBtn.dataset.id);
@@ -257,6 +299,13 @@ export class FinanzaView {
         const item = this.store.getById(row.dataset.id);
         if (item) this.openDetail(item);
       }
+    });
+
+    this.container.addEventListener('change', (e) => {
+      if (e.target.id !== 'fz-ocr-file') return;
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (file) this._capturarRecibo(file);
     });
 
     const panel = document.getElementById('detail-panel');

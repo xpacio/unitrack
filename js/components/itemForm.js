@@ -27,13 +27,16 @@ export class ItemForm {
   }
 
   open(data = null) {
-    if (data) {
+    const esEdicion = !!(data && data.id);
+    if (esEdicion) {
       this.currentId = data.id;
       this.currentType = data.type;
       this.parentId = data.parent_id || null;
       this.title.textContent = `Editar ${TYPE_LABELS[data.type] || data.type}`;
     } else {
       this.currentId = null;
+      if (data && data.type) this.currentType = data.type;
+      if (data && 'parent_id' in data) this.parentId = data.parent_id || null;
       this.title.textContent = `Nuevo ${TYPE_LABELS[this.currentType] || this.currentType}`;
     }
     this.render(data);

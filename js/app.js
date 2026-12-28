@@ -5,6 +5,8 @@ import { esc, escAttr, montoGastoArbol, getTypeIcon, esElementoArchivado } from 
 import * as clipboard from './clipboard.js';
 import { initAuthUI } from './authUI.js';
 import { logEvent } from './logger.js';
+import { setCsrfTokenProvider, iniciarCola } from './ocrQueue.js';
+import { prellenarGastoDesdeOcr } from './components/ocrGasto.js';
 
 const auth = new Auth();
 let store = null;
@@ -28,6 +30,20 @@ const lazyForm = {
       .catch(() => {});
   },
 };
+
+function abrirFormularioGastoOcr(prefill) {
+  lazyForm.currentType = 'gasto';
+  lazyForm.parentId = null;
+  lazyForm.open(prefill);
+}
+
+window.addEventListener('ocr-resultado', (event) => {
+  abrirFormularioGastoOcr(prellenarGastoDesdeOcr(event.detail));
+});
+
+window.addEventListener('ocr-manual', (event) => {
+  abrirFormularioGastoOcr(event.detail || { type: 'gasto', estado: 'pendiente' });
+});
 
 const VIEW_LOADERS = {
   notes: { load: () => import('./views/noteView.js'), exportName: 'NoteView' },
@@ -293,12 +309,14 @@ async function initApp() {
   setBootStage(1);
   logEvent('Preparando datos locales…', 'info');
   store = new Store({ noSeed: true, getCsrfToken: () => auth.getCsrfToken() });
+  setCsrfTokenProvider(() => auth.getCsrfToken());
   logEvent('Espacio local listo.', 'success');
   clipboard.init(store);
 
   setBootStage(2);
   views.tasks = new TaskView(store, lazyForm, showTagResults);
   currentView = views.tasks;
+  iniciarCola();
 
   document.querySelectorAll('.nav-btn, .bottom-nav-btn').forEach(btn => {
     btn.addEventListener('click', () => switchView(btn.dataset.view));
