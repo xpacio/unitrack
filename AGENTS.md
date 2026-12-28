@@ -21,6 +21,7 @@ Las convenciones globales de OpenCode aplican; este archivo agrega únicamente e
 - `PENDIENTES.md` guarda el análisis y plan de mejoras; sus cuatro puntos están implementados. Al agregar un pendiente nuevo, documéntalo aquí y actualiza `PENDIENTES.md`.
 - `api/auth.php` y `api/sync.php`: endpoints de autenticación y sincronización. No deduzcas su comportamiento de seguridad ni el contrato completo de la API por sus nombres: verifica el código antes de documentarlo o modificarlo.
 - `api/ocr/`: núcleo OCR de recibos de gasto (`OcrReader.php`, `OcrPreprocesador.php`, `OcrDetector.php`, `OcrPlantillas.php`). Motor Tesseract/poppler por `proc_open` con timeout, preprocesamiento GD (EXIF, escala, gris), plantillas declarativas por tipo sin ML y `desconocido` si no hay match; devuelve `via`, `texto`, `campos` (importe, fecha, hora, comercio, rfc, folio, concepto, subtotal, iva, propina), `tipo`, `confianza` y `confiable` (importe && fecha && comercio).
+- `api/gastos_ocr.php`: `POST` multipart campo `foto` (JPEG/PNG/WebP, ≤8 MB, MIME real con `finfo`+`getimagesize` vía `api/ocr/OcrSubida.php`), requiere sesión (401) y `X-CSRF-Token` (403); guarda la foto en `/var/www/unitrack-data/ocr/YYMM/` fuera del docroot (`OcrAlmacen.php`, dirs 0750/archivos 0640, dueño `www-data`) y devuelve `{ok, foto_id, campos, tipo, confianza, confiable, via}`; fallo de OCR → 422 y borra la foto; límites por usuario en `/var/www/unitrack-data/ocr/.control/`: 20 OCR/hora y 1 concurrente (→ 429).
 
 ## Datos y configuración
 
