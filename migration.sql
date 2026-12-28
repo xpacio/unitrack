@@ -30,3 +30,34 @@ CREATE TABLE IF NOT EXISTS items_finanza (
 
 -- Soporte de cantidades decimales (3 decimales) en bases ya existentes.
 ALTER TABLE items_finanza ALTER COLUMN cantidad TYPE NUMERIC(12,3);
+
+-- Auditoría OCR: muestras confirmadas/corregidas por el usuario y plantillas declarativas.
+CREATE TABLE IF NOT EXISTS ocr_muestras (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated TIMESTAMPTZ NOT NULL DEFAULT now(),
+  foto_ruta TEXT NOT NULL,
+  via TEXT,
+  tipo_detectado TEXT,
+  tipo_corregido TEXT,
+  detectado JSONB,
+  corregido JSONB,
+  campos_cambiados TEXT[],
+  texto_ocr TEXT,
+  estado TEXT NOT NULL DEFAULT 'confirmada',
+  item_id VARCHAR(64) NULL REFERENCES items(id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_ocr_muestras_user_tipo ON ocr_muestras(user_id, tipo_detectado);
+CREATE INDEX IF NOT EXISTS idx_ocr_muestras_user_estado ON ocr_muestras(user_id, estado);
+
+CREATE TABLE IF NOT EXISTS ocr_plantillas (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NULL REFERENCES users(id) ON DELETE CASCADE,
+  tipo TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1,
+  firmas JSONB,
+  activa BOOLEAN NOT NULL DEFAULT true,
+  created TIMESTAMPTZ NOT NULL DEFAULT now()
+);
