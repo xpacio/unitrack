@@ -1,6 +1,7 @@
 import { createItem } from '../store.js';
 import { esc, escAttr, TYPE_LABELS, renderTaskStateButtons, todayLocalStr, avanzarPeriodoSuscripcion } from '../helpers.js';
 import { logEvent } from '../logger.js';
+import { enviarMuestraOcr } from './ocrGasto.js';
 
 export class ItemForm {
   constructor(store, onSave) {
@@ -10,6 +11,7 @@ export class ItemForm {
     this.currentType = 'task';
     this.parentId = null;
     this.tags = [];
+    this._ocr = null;
     this.modal = document.getElementById('modal');
     this.title = document.getElementById('modal-title');
     this.body = document.getElementById('modal-body');
@@ -28,6 +30,7 @@ export class ItemForm {
 
   open(data = null) {
     const esEdicion = !!(data && data.id);
+    this._ocr = !esEdicion && data && data._ocr ? data._ocr : null;
     if (esEdicion) {
       this.currentId = data.id;
       this.currentType = data.type;
@@ -48,6 +51,7 @@ export class ItemForm {
     this.currentId = null;
     this.parentId = null;
     this.tags = [];
+    this._ocr = null;
   }
 
   render(data) {
@@ -457,6 +461,23 @@ export class ItemForm {
         this.store.batchAdd([parent, ...children]);
       } else {
         this.store.add(parent);
+      }
+      if (type === 'gasto' && this._ocr?.foto_id) {
+        const ocr = this._ocr;
+        const tipoDetectado = ocr.tipo || null;
+        const tagsFinales = Array.isArray(base.tags) ? base.tags : [];
+        const tipoCorregido = tipoDetectado && tagsFinales.includes(tipoDetectado)
+          ? tipoDetectado
+          : (tagsFinales[0] || tipoDetectado);
+        enviarMuestraOcr({
+          fotoId: ocr.foto_id,
+          via: ocr.via,
+          tipoDetectado,
+          detectado: ocr.campos || {},
+          corregido: { importe: base.monto, fecha: base.fecha_inicio, comercio: base.title },
+          tipoCorregido,
+          itemId: parent.id,
+        }).catch(() => {});
       }
     }
 

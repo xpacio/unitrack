@@ -1,6 +1,8 @@
 import * as clipboard from '../clipboard.js';
-import { capturarRecibo } from '../components/ocrGasto.js';
+import { capturarRecibo, actualizarMuestraOcr } from '../components/ocrGasto.js';
 import { contar as contarRecibosPendientes } from '../ocrQueue.js';
+
+const TIPOS_OCR = ['oxxo', 'supermercado', 'gasolina', 'luz', 'restaurante', 'farmacia', 'otro'];
 import { todayLocalStr, parseLocalDate, esc, escAttr, renderMarkdown, importeGasto, propioGasto, hijosGasto, montoGastoArbol, esGastoPagado, getTaskStateIcon, getTypeIcon, calcularMetricasInversion } from '../helpers.js';
 
 export class FinanzaView {
@@ -36,6 +38,92 @@ export class FinanzaView {
       if (label) label.textContent = 'Capturar recibo';
       this._actualizarRecibosPendientes(await contarRecibosPendientes());
     }
+  }
+
+  _asegurarModalBandeja() {
+    if (this._modalBandeja) return this._modalBandeja;
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.id = 'modal-ocr-bandeja';
+    overlay.innerHTML = `
+      <div class="modal" style="width:560px;">
+        <div class="modal-header">
+          <h2>Bandeja OCR</h2>
+          <button class="panel-close" id="ocr-bandeja-close" type="button" aria-label="Cerrar">✕</button>
+        </div>
+        <div class="modal-body" id="ocr-bandeja-body" style="max-height:60vh;overflow:auto;"></div>
+      </div>`;
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay || e.target.closest('#ocr-bandeja-close')) {
+        this._cerrarBandejaOcr();
+      }
+    });
+    overlay.querySelector('#ocr-bandeja-body').addEventListener('click', (e) => {
+      const btn = e.target.closest('.ocr-bandeja-save');
+      if (btn) this._guardarTipoMuestra(btn);
+    });
+    document.body.appendChild(overlay);
+    this._modalBandeja = overlay;
+    return overlay;
+  }
+
+  _cerrarBandejaOcr() {
+    this._modalBandeja?.classList.remove('open');
+  }
+
+  _abrirBandejaOcr() {
+    const modal = this._asegurarModalBandeja();
+    modal.classList.add('open');
+    this._cargarBandejaOcr();
+  }
+
+  async _cargarBandejaOcr() {
+    const body = this._modalBandeja?.querySelector('#ocr-bandeja-body');
+    if (!body) return;
+    body.innerHTML = '<p style="color:var(--text-muted);text-align:center;padding:24px;">Cargando muestras…</p>';
+    let data;
+    try {
+      const res = await fetch('/api/gastos_ocr_bandeja.php?estado=pendiente', { credentials: 'include' });
+      data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok) throw new Error(data?.error || `Error ${res.status}`);
+    } catch (err) {
+      body.innerHTML = `<p style="color:var(--danger);text-align:center;padding:24px;">No se pudo cargar la bandeja: ${esc(err?.message || 'error de conexión')}</p>`;
+      return;
+    }
+    const muestras = Array.isArray(data.muestras) ? data.muestras : [];
+    if (muestras.length === 0) {
+      body.innerHTML = `<div class="empty-state" style="padding:24px;"><h3>Bandeja vacía</h3><p>No hay muestras OCR pendientes de clasificar.</p></div>`;
+      return;
+    }
+    body.innerHTML = muestras.map((m) => {
+      const fecha = m.created ? String(m.created).replace('T', ' ').slice(0, 16) : '—';
+      const detectado = m.tipo_detectado || 'desconocido';
+      const opciones = TIPOS_OCR.map((t) => `<option value="${t}">${t}</option>`).join('');
+      return `<div class="ocr-bandeja-row" data-id="${escAttr(m.id)}" style="display:flex;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--border, #e5e7eb);flex-wrap:wrap;">
+        <div style="flex:1;min-width:150px;">
+          <div style="font-size:12px;color:var(--text-muted);">${esc(fecha)}</div>
+          <div style="font-size:13px;">Tipo detectado: <strong>${esc(detectado)}</strong></div>
+          <div style="font-size:12px;color:var(--text-secondary);word-break:break-all;">${esc(m.foto_ruta || '—')}</div>
+        </div>
+        <select class="ocr-bandeja-tipo" data-id="${escAttr(m.id)}" style="width:140px;">${opciones}</select>
+        <button type="button" class="btn btn-primary ocr-bandeja-save" data-id="${escAttr(m.id)}" style="font-size:12px;padding:5px 10px;">Guardar</button>
+      </div>`;
+    }).join('');
+  }
+
+  async _guardarTipoMuestra(btn) {
+    const id = btn.dataset.id;
+    const row = btn.closest('.ocr-bandeja-row');
+    const sel = row?.querySelector('.ocr-bandeja-tipo');
+    if (!id || !sel) return;
+    btn.disabled = true;
+    const res = await actualizarMuestraOcr({ id, tipoCorregido: sel.value });
+    if (!res || !res.ok) {
+      btn.disabled = false;
+      alert('No se pudo guardar la corrección.');
+      return;
+    }
+    await this._cargarBandejaOcr();
   }
 
   // Hijos gasto directos de un ítem (los productos de un gasto compuesto).
@@ -80,10 +168,13 @@ export class FinanzaView {
       <div class="fz-resumen">
         <div class="fz-section-head">
           <h2 class="fz-section-title">Resumen del mes</h2>
-          <button class="btn btn-secondary fz-ocr-btn" id="fz-ocr-capturar" type="button">
-            <span id="fz-ocr-btn-label">Capturar recibo</span>
-            <span id="fz-ocr-pendientes" class="fz-ocr-pendientes hidden"></span>
-          </button>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button class="btn btn-secondary fz-ocr-btn" id="fz-ocr-bandeja" type="button">Bandeja OCR</button>
+            <button class="btn btn-secondary fz-ocr-btn" id="fz-ocr-capturar" type="button">
+              <span id="fz-ocr-btn-label">Capturar recibo</span>
+              <span id="fz-ocr-pendientes" class="fz-ocr-pendientes hidden"></span>
+            </button>
+          </div>
         </div>
         <input type="file" id="fz-ocr-file" accept="image/*" capture="environment" hidden>
         <div class="fz-cards">
@@ -266,6 +357,11 @@ export class FinanzaView {
 
       if (e.target.closest('#fz-ocr-capturar')) {
         this.container.querySelector('#fz-ocr-file')?.click();
+        return;
+      }
+
+      if (e.target.closest('#fz-ocr-bandeja')) {
+        this._abrirBandejaOcr();
         return;
       }
 

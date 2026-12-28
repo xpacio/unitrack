@@ -1,6 +1,6 @@
 // Captura de recibos para gastos: reduce la imagen en canvas, la envía al OCR
 // y, si no hay red o falla la subida, la guarda en la cola offline.
-import { enqueue, subirFoto, MAX_PENDIENTES } from '../ocrQueue.js';
+import { enqueue, subirFoto, MAX_PENDIENTES, obtenerCsrfToken } from '../ocrQueue.js';
 import { logEvent } from '../logger.js';
 import { todayLocalStr } from '../helpers.js';
 
@@ -54,6 +54,12 @@ export function prellenarGastoDesdeOcr(data) {
   const comercio = typeof campos.comercio === 'string' ? campos.comercio.trim() : '';
   const tipo = typeof data?.tipo === 'string' ? data.tipo.trim() : '';
   const tags = tipo && tipo !== 'desconocido' ? [tipo] : [];
+  const _ocr = {
+    foto_id: typeof data?.foto_id === 'string' ? data.foto_id : '',
+    via: typeof data?.via === 'string' ? data.via : null,
+    tipo: tipo || null,
+    campos: campos && typeof campos === 'object' ? campos : {},
+  };
   return {
     type: 'gasto',
     title: comercio,
@@ -68,7 +74,68 @@ export function prellenarGastoDesdeOcr(data) {
     periodicidad: null,
     meta: 0,
     acumulado: 0,
+    _ocr,
   };
+}
+
+function cabecerasJson() {
+  const headers = { 'Content-Type': 'application/json' };
+  const token = obtenerCsrfToken();
+  if (token) headers['X-CSRF-Token'] = token;
+  return headers;
+}
+
+// Guarda la muestra de auditoría al confirmar un gasto leído por OCR. No lanza:
+// un fallo solo se registra en el log y no afecta al gasto ya guardado.
+export async function enviarMuestraOcr({ fotoId, via, tipoDetectado, detectado, corregido, tipoCorregido, itemId }) {
+  if (!fotoId) return null;
+  try {
+    const res = await fetch('/api/gastos_ocr_muestra.php', {
+      method: 'POST',
+      headers: cabecerasJson(),
+      credentials: 'include',
+      body: JSON.stringify({
+        foto_id: fotoId,
+        via: via ?? null,
+        tipo_detectado: tipoDetectado ?? null,
+        tipo_corregido: tipoCorregido ?? null,
+        detectado: detectado && typeof detectado === 'object' ? detectado : {},
+        corregido: corregido && typeof corregido === 'object' ? corregido : {},
+        item_id: itemId ?? null,
+      }),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.ok) {
+      logEvent(`No se pudo guardar la muestra OCR (HTTP ${res.status}).`, 'warning', 'ocr-muestra');
+      return null;
+    }
+    return data;
+  } catch (err) {
+    logEvent(`No se pudo guardar la muestra OCR: ${err?.message || 'sin conexión'}.`, 'warning', 'ocr-muestra');
+    return null;
+  }
+}
+
+// Actualiza el tipo corregido de una muestra existente desde la bandeja.
+export async function actualizarMuestraOcr({ id, tipoCorregido }) {
+  if (!id) return null;
+  try {
+    const res = await fetch('/api/gastos_ocr_muestra.php', {
+      method: 'POST',
+      headers: cabecerasJson(),
+      credentials: 'include',
+      body: JSON.stringify({ id, tipo_corregido: tipoCorregido }),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.ok) {
+      logEvent(`No se pudo actualizar la muestra OCR (HTTP ${res.status}).`, 'warning', 'ocr-muestra');
+      return null;
+    }
+    return data;
+  } catch (err) {
+    logEvent(`No se pudo actualizar la muestra OCR: ${err?.message || 'sin conexión'}.`, 'warning', 'ocr-muestra');
+    return null;
+  }
 }
 
 function emitirManual() {

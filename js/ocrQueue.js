@@ -15,6 +15,10 @@ export function setCsrfTokenProvider(provider) {
   if (typeof provider === 'function') csrfTokenProvider = provider;
 }
 
+export function obtenerCsrfToken() {
+  return csrfTokenProvider();
+}
+
 function abrirDb() {
   return new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
