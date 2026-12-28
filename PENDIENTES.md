@@ -12,7 +12,7 @@ Este archivo conserva el análisis y las decisiones propuestas para no depender 
 - `api/config.php` es local de cada entorno y está excluido de Git. **Nunca copiarlo entre dev y prod.** MD5 de producción al último control: `efb91ba5230d62181e5e4f8cb9db67`.
 - Política de caché: sin `?v=`; lighttpd envía `Cache-Control: no-cache, must-revalidate` para `.js` y `.css`, con `ETag`/`Last-Modified`.
 - Publicación por defecto: commit en español `tipo(alcance): descripción` + push + rsync con `-R` de los archivos modificados (sin `api/config.php`) + verificación MD5/HTTP. Respaldar producción antes.
-- Subagentes: solo GPT-6 Luna o Big Pickle; no están disponibles, así que no se usan.
+- Subagentes: estrategia full DeepSeek (`orchestrator` #none, `planner` #high, `worker` #low, `auditor` #max con `deepseek/deepseek-flash`); detalle en el `AGENTS.md` global. `free-budget` solo cuenta modelos `opencode/*-free`; el modelo de paga no lo vigila.
 - No hay navegador headless: se verifica con `node --input-type=module --check`, pruebas Node con mocks/extracción y HTTP/MD5 contra dev/prod.
 - Certificados SSL de producción ya instalados en `/etc/ssl/private/unitrack.alvar3z.nl.bundle.pem` y configurados en lighttpd (fuera de Git).
 

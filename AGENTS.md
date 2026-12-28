@@ -55,4 +55,4 @@ Las convenciones globales de OpenCode aplican; este archivo agrega únicamente e
 
 ## Delegación
 
-- Usa subagentes únicamente con **GPT-6 Luna** o **Big Pickle**. Si ninguno está disponible, detente y consulta al usuario; no sustituyas por otro modelo.
+- Sigue la estrategia full DeepSeek del `AGENTS.md` global: `orchestrator` (`#none`) enruta; `planner` (`#high`) solo si la tarea es compleja; `worker` (`#low`) ejecuta; `auditor` (`#max`) verifica bloques de cambios clave. Los especialistas por dominio (`impacto`, `seguridad`, `revisor`, `rendimiento`, `uxui`, `docs`, `docker`) se activan solo cuando el riesgo o el dominio lo justifican, no en cada ronda.
