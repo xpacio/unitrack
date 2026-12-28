@@ -20,6 +20,7 @@ Las convenciones globales de OpenCode aplican; este archivo agrega únicamente e
 - `js/quickCaptureParser.js`: parser puro de texto para captura rápida; `js/components/quickCapture.js` existe pero su FAB móvil `#quick-capture-toggle` está oculto (`hidden` en HTML y `display: none !important` en CSS), por lo que la captura rápida no está expuesta en la UI.
 - `PENDIENTES.md` guarda el análisis y plan de mejoras; sus cuatro puntos están implementados. Al agregar un pendiente nuevo, documéntalo aquí y actualiza `PENDIENTES.md`.
 - `api/auth.php` y `api/sync.php`: endpoints de autenticación y sincronización. No deduzcas su comportamiento de seguridad ni el contrato completo de la API por sus nombres: verifica el código antes de documentarlo o modificarlo.
+- `api/ocr/`: núcleo OCR de recibos de gasto (`OcrReader.php`, `OcrPreprocesador.php`, `OcrDetector.php`, `OcrPlantillas.php`). Motor Tesseract/poppler por `proc_open` con timeout, preprocesamiento GD (EXIF, escala, gris), plantillas declarativas por tipo sin ML y `desconocido` si no hay match; devuelve `via`, `texto`, `campos` (importe, fecha, hora, comercio, rfc, folio, concepto, subtotal, iva, propina), `tipo`, `confianza` y `confiable` (importe && fecha && comercio).
 
 ## Datos y configuración
 
@@ -49,6 +50,7 @@ Las convenciones globales de OpenCode aplican; este archivo agrega únicamente e
 ## Pruebas
 
 - No hay una suite ni comandos de prueba confirmados. Inspecciona el repositorio antes de elegir gates; no inventes comandos. Ejecuta las pruebas reales disponibles y reporta qué se verificó.
+- `php api/tests/ocr_parse_test.php`: test puro del detector y plantillas OCR con fixtures de texto en `api/tests/fixtures/ocr/` (no requiere tesseract ni BD).
 
 ## Delegación
 

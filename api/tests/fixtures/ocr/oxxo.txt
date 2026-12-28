@@ -1,0 +1,13 @@
+OXXO S.A. DE C.V.
+TIENDA OXXO SUCURSAL 1234
+Av. Juarez 100, Centro
+RFC: OXX050816UY6
+Ticket: 000123456
+Fecha: 15/03/2026 14:32
+02 AGUA 500ML        $12.00
+04 BOTANA            $48.00
+SUBTOTAL             $60.00
+IVA 16%               $9.60
+TOTAL                $69.60
+EFECTIVO            $100.00
+CAMBIO               $30.40

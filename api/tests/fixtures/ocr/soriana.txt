@@ -1,0 +1,10 @@
+SORIANA HIPERMERCADO #123
+Blvd. Reforma 500
+RFC: SOR990101ABC
+Folio: 8877665544
+Fecha: 22-07-2026 10:15
+LECHE 1L             $24.50
+PAN INTEGRAL         $38.00
+SUBTOTAL             $62.50
+IVA                   $10.00
+TOTAL A PAGAR        $72.50

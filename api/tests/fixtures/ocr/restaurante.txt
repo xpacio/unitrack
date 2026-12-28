@@ -1,0 +1,9 @@
+RESTAURANTE LA PARROQUIA
+Mesa: 12   Mesero: Luis
+Fecha: 18/11/2026 21:05
+02 TACOS AL PASTOR   $95.00
+02 AGUAS FRESCAS     $40.00
+SUBTOTAL            $135.00
+IVA                  $21.60
+PROPINA              $20.00
+TOTAL               $176.60
