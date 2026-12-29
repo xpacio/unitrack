@@ -477,6 +477,7 @@ export class ItemForm {
           corregido: { importe: base.monto, fecha: base.fecha_inicio, comercio: base.title },
           tipoCorregido,
           itemId: parent.id,
+          textoOcr: ocr.texto || undefined,
         }).catch(() => {});
       }
     }

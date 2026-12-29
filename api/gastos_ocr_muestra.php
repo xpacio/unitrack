@@ -165,8 +165,16 @@ if (!is_array($detectado) || !is_array($corregido)) {
 }
 
 $textoOcr = $body['texto_ocr'] ?? null;
-if ($textoOcr !== null && !is_string($textoOcr)) {
-  responder(400, ['ok' => false, 'error' => 'texto_ocr inválido']);
+if ($textoOcr !== null) {
+  if (!is_string($textoOcr)) {
+    responder(400, ['ok' => false, 'error' => 'texto_ocr inválido']);
+  }
+  if (strlen($textoOcr) > MAX_BODY_BYTES) {
+    responder(413, ['ok' => false, 'error' => 'texto_ocr excede 32 KB']);
+  }
+  if (trim($textoOcr) === '') {
+    $textoOcr = null;
+  }
 }
 
 $itemId = $body['item_id'] ?? null;

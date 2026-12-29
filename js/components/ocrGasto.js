@@ -59,6 +59,7 @@ export function prellenarGastoDesdeOcr(data) {
     via: typeof data?.via === 'string' ? data.via : null,
     tipo: tipo || null,
     campos: campos && typeof campos === 'object' ? campos : {},
+    texto: typeof data?.texto === 'string' ? data.texto : '',
   };
   return {
     type: 'gasto',
@@ -87,22 +88,24 @@ function cabecerasJson() {
 
 // Guarda la muestra de auditoría al confirmar un gasto leído por OCR. No lanza:
 // un fallo solo se registra en el log y no afecta al gasto ya guardado.
-export async function enviarMuestraOcr({ fotoId, via, tipoDetectado, detectado, corregido, tipoCorregido, itemId }) {
+export async function enviarMuestraOcr({ fotoId, via, tipoDetectado, detectado, corregido, tipoCorregido, itemId, textoOcr }) {
   if (!fotoId) return null;
   try {
+    const body = {
+      foto_id: fotoId,
+      via: via ?? null,
+      tipo_detectado: tipoDetectado ?? null,
+      tipo_corregido: tipoCorregido ?? null,
+      detectado: detectado && typeof detectado === 'object' ? detectado : {},
+      corregido: corregido && typeof corregido === 'object' ? corregido : {},
+      item_id: itemId ?? null,
+    };
+    if (typeof textoOcr === 'string' && textoOcr !== '') body.texto_ocr = textoOcr;
     const res = await fetch('/api/gastos_ocr_muestra.php', {
       method: 'POST',
       headers: cabecerasJson(),
       credentials: 'include',
-      body: JSON.stringify({
-        foto_id: fotoId,
-        via: via ?? null,
-        tipo_detectado: tipoDetectado ?? null,
-        tipo_corregido: tipoCorregido ?? null,
-        detectado: detectado && typeof detectado === 'object' ? detectado : {},
-        corregido: corregido && typeof corregido === 'object' ? corregido : {},
-        item_id: itemId ?? null,
-      }),
+      body: JSON.stringify(body),
     });
     const data = await res.json().catch(() => null);
     if (!res.ok || !data?.ok) {

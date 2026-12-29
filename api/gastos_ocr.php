@@ -94,6 +94,13 @@ try {
 }
 OcrAlmacen::liberar($candado);
 
+// El texto OCR puede ser largo; se recorta a ~20 000 bytes (sin partir UTF-8)
+// para mantener la respuesta razonable al enviarlo luego en la muestra.
+$texto = (string) ($resultado['texto'] ?? '');
+if (strlen($texto) > 20000) {
+  $texto = mb_strcut($texto, 0, 20000, 'UTF-8');
+}
+
 responder(200, [
   'ok' => true,
   'foto_id' => $fotoId,
@@ -102,4 +109,5 @@ responder(200, [
   'confianza' => $resultado['confianza'],
   'confiable' => $resultado['confiable'],
   'via' => $resultado['via'],
+  'texto' => $texto,
 ]);
