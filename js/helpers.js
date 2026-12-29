@@ -41,6 +41,57 @@ export function esElementoArchivado(item, now = new Date()) {
   return ref.slice(0, 10) < fechaCorteArchivo(now);
 }
 
+// Estado visible de un ítem en Timeline. Cuenta días calendario (no horas):
+// "Hoy" nunca es atrasado. En tareas manda el estado; una tarea pendiente solo
+// se marca atrasada si su fecha_fin ya pasó. El resto muestra el conteo hasta
+// su fecha de referencia (fecha_fin en gastos pendientes, fecha_inicio si no).
+export function calcularEstadoTimeline(item, now = new Date()) {
+  if (!item) return { text: '', tone: 'neutral', urgent: false, soon: false };
+  const hoy = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const inicio = parseLocalDate(item.fecha_inicio);
+  if (Number.isNaN(inicio.getTime())) return { text: '', tone: 'neutral', urgent: false, soon: false };
+  const esTarea = item.type === 'task';
+  if (esTarea) {
+    if (item.estado === 'completada') return { text: 'Completada', tone: 'done', urgent: false, soon: false };
+    if (item.estado === 'en_curso') return { text: 'En curso', tone: 'soon', urgent: false, soon: true };
+    if (item.estado === 'pausada') return { text: 'Pausada', tone: 'neutral', urgent: false, soon: false };
+  }
+  if (item.type === 'gasto' && item.estado === 'pagado') {
+    return { text: 'Pagado', tone: 'done', urgent: false, soon: false };
+  }
+
+  let objetivo = inicio;
+  let etiquetaVencido = null;
+  if (esTarea && item.estado !== 'completada') {
+    const fin = parseLocalDate(item.fecha_fin);
+    if (!Number.isNaN(fin.getTime())) {
+      objetivo = fin;
+      etiquetaVencido = 'Atrasada';
+    }
+  }
+  if (item.type === 'gasto' && item.estado !== 'pagado') {
+    const fin = parseLocalDate(item.fecha_fin);
+    if (!Number.isNaN(fin.getTime())) {
+      objetivo = fin;
+      etiquetaVencido = 'Pago vencido';
+    }
+  }
+  if (item.type === 'suscripcion' && item.estado === 'activa') etiquetaVencido = 'Pago vencido';
+
+  const dias = Math.round((objetivo.getTime() - hoy.getTime()) / 86400000);
+  if (dias < 0) {
+    if (etiquetaVencido) return { text: etiquetaVencido, tone: 'urgent', urgent: true, soon: false };
+    if (dias === -1) return { text: 'Ayer', tone: 'neutral', urgent: false, soon: false };
+    return { text: `Hace ${Math.abs(dias)} días`, tone: 'neutral', urgent: false, soon: false };
+  }
+  if (dias === 0) return { text: 'Hoy', tone: 'urgent', urgent: true, soon: false };
+  if (dias === 1) return { text: 'Mañana', tone: 'urgent', urgent: true, soon: false };
+  if (dias <= 7) return { text: `En ${dias} días`, tone: 'soon', urgent: false, soon: true };
+  if (dias <= 30) return { text: `En ${dias} días`, tone: 'later', urgent: false, soon: false };
+  const meses = Math.floor(dias / 30);
+  return { text: `En ${meses} mes${meses > 1 ? 'es' : ''}`, tone: 'later', urgent: false, soon: false };
+}
+
 export function esc(s) {
   if (typeof s !== 'string') return '';
   const div = document.createElement('div');

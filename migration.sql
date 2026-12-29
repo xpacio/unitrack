@@ -61,3 +61,10 @@ CREATE TABLE IF NOT EXISTS ocr_plantillas (
   activa BOOLEAN NOT NULL DEFAULT true,
   created TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Los tipos de inversión (`inversion_movimiento`, `inversion_valoracion`, 20
+-- caracteres) no caben en el `items.type VARCHAR(10)` original.
+ALTER TABLE items ALTER COLUMN type TYPE VARCHAR(32);
+
+-- Alinear la PK de finanzas con `items.id` para futuros identificadores largos.
+ALTER TABLE items_finanza ALTER COLUMN id TYPE VARCHAR(64);

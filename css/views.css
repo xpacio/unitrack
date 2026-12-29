@@ -114,6 +114,8 @@
 
 .tl-card-type.task { background: var(--primary-light); color: var(--primary); }
 .tl-card-type.event { background: var(--warning-light); color: var(--warning); }
+.tl-card-type.suscripcion { background: var(--primary-light); color: var(--primary); }
+.tl-card-type.gasto { background: var(--danger-light); color: var(--danger); }
 
 .tl-card-date {
   font-size: 11px;
@@ -154,6 +156,8 @@
 .tl-countdown.urgent { background: var(--priority-1-bg); color: var(--priority-1); }
 .tl-countdown.soon { background: var(--priority-2-bg); color: var(--priority-2); }
 .tl-countdown.later { background: var(--priority-3-bg); color: var(--priority-3); }
+.tl-countdown.done { background: var(--priority-3-bg); color: var(--priority-3); }
+.tl-countdown.neutral { background: var(--surface-hover); color: var(--text-muted); }
 
 .tl-card-actions {
   display: flex;
@@ -194,10 +198,57 @@
 
 .tl-type-badge.task { background: var(--primary-light); color: var(--primary); }
 .tl-type-badge.event { background: var(--warning-light); color: var(--warning); }
+.tl-type-badge.suscripcion { background: var(--primary-light); color: var(--primary); }
+.tl-type-badge.gasto { background: var(--danger-light); color: var(--danger); }
 
 .fz-wrapper { max-width: 640px; margin: 0 auto; }
 
+/* Acordeones de Finanzas e Inversiones */
+.fz-acc {
+  background: var(--surface);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  margin-bottom: 14px;
+  overflow: hidden;
+}
+.fz-acc-head-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 12px;
+}
+.fz-acc-toggle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px;
+  background: transparent;
+  border: 0;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.fz-acc-toggle:hover { background: var(--surface-hover); }
+.fz-acc-title { font-size: 15px; font-weight: 600; }
+.fz-acc-count { font-size: 13px; font-weight: 500; color: var(--text-muted); }
+.fz-acc-chevron { color: var(--text-muted); transition: transform var(--transition); flex-shrink: 0; }
+.fz-acc.open .fz-acc-chevron { transform: rotate(180deg); }
+.fz-acc-body {
+  padding: 14px;
+  border-top: 1px solid var(--border-light);
+}
+.fz-acc-body[hidden] { display: none; }
+.fz-acc-body > :last-child { margin-bottom: 0; }
+.fz-acc-head-row .fz-inv-add { margin: 0; }
+
 .fz-resumen { margin-bottom: 24px; }
+.fz-section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+.fz-section-head .fz-section-title { margin-bottom: 0; }
 .fz-section-title { font-size: 15px; font-weight: 600; margin-bottom: 12px; color: var(--text); }
 
 .fz-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -320,8 +371,6 @@
 }
 
 /* Inversiones */
-.fz-section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
-.fz-section-head .fz-section-title { margin-bottom: 0; }
 .fz-inv-add { flex-shrink: 0; font-size: 12px; padding: 5px 10px; }
 .fz-ocr-btn { flex-shrink: 0; font-size: 12px; padding: 5px 10px; display: inline-flex; align-items: center; gap: 4px; }
 .fz-ocr-pendientes {

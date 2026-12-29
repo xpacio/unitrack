@@ -1,6 +1,6 @@
 # UniTrack — pendientes y plan de trabajo
 
-Actualizado: 2026-12-26. Base del plan: `e7146b9 feat(ui): pantalla de carga inicial y ocultar botón de captura rápida`; últimos commits: `2c70a95` (tags), `6330176` (carga diferida), `e745729` (archivo). Estado: los 4 puntos están implementados.
+Actualizado: 2026-12-26. Base del plan: `e7146b9 feat(ui): pantalla de carga inicial y ocultar botón de captura rápida`; últimos commits: `2c70a95` (tags), `6330176` (carga diferida), `e745729` (archivo), `2364e74` (inversiones). Estado: los 4 puntos están implementados y el loader se sustituyó por una línea bajo el nav.
 
 Este archivo conserva el análisis y las decisiones propuestas para no depender del historial de la conversación. Cuando se implemente un punto, mover el resultado a `AGENTS.md` y marcar aquí lo que siga pendiente.
 
@@ -12,7 +12,7 @@ Este archivo conserva el análisis y las decisiones propuestas para no depender 
 - `api/config.php` es local de cada entorno y está excluido de Git. **Nunca copiarlo entre dev y prod.** MD5 de producción al último control: `efb91ba5230d62181e5e4f8cb9db67`.
 - Política de caché: sin `?v=`; lighttpd envía `Cache-Control: no-cache, must-revalidate` para `.js` y `.css`, con `ETag`/`Last-Modified`.
 - Publicación por defecto: commit en español `tipo(alcance): descripción` + push + rsync con `-R` de los archivos modificados (sin `api/config.php`) + verificación MD5/HTTP. Respaldar producción antes.
-- Subagentes: solo GPT-6 Luna o Big Pickle; no están disponibles, así que no se usan.
+- Subagentes: estrategia full DeepSeek (`orchestrator` #none, `planner` #high, `worker` #low, `auditor` #max con `deepseek/deepseek-flash`); detalle en el `AGENTS.md` global. `free-budget` solo cuenta modelos `opencode/*-free`; el modelo de paga no lo vigila.
 - No hay navegador headless: se verifica con `node --input-type=module --check`, pruebas Node con mocks/extracción y HTTP/MD5 contra dev/prod.
 - Certificados SSL de producción ya instalados en `/etc/ssl/private/unitrack.alvar3z.nl.bundle.pem` y configurados en lighttpd (fuera de Git).
 
@@ -53,7 +53,7 @@ Este archivo conserva el análisis y las decisiones propuestas para no depender 
 - `switchView()` es asíncrono, muestra `Cargando vista…` en el contenedor destino mientras carga el módulo, usa `viewSwitchToken` para descartar cargas viejas si el usuario cambia de vista y devuelve la vista lista o `null`. Los clics de resultados de búsqueda y de tags esperan la vista antes de `openDetail()`. Si el módulo falla, muestra `No se pudo cargar la vista.` y registra el error en el log.
 - `prefetchModules()` precarga en tiempo libre (`requestIdleCallback` con fallback a timeout) los módulos diferidos después del primer render.
 - `QuickCapture` dejó de importarse e instanciarse en el arranque; el FAB sigue oculto y los archivos se conservan.
-- El loader de boot reemplazó la cinta simple por cuatro iconos Tabler (`session`, `local`, `view`, `ready`) conectados a eventos reales (`setBootStage`): verificación de sesión, carga de `Store`, construcción/render de `TaskView` y app lista. Sin loop falso ni controles de demo; `initApp()` termina antes de que `showApp()` oculte el boot en el arranque inicial. CSS en `css/auth.css`, con `prefers-reduced-motion`.
+- El loader de boot se simplificó a `#boot-line`: línea de progreso animada de 3 px debajo del nav dentro de `#app`, conectada a los mismos pasos reales (`setBootStage`). Ya no hay pantalla `#boot-screen` ni iconos. `onAuthenticated()` muestra `#app` con la línea activa durante `initApp()` y `showApp()` la oculta al terminar. CSS en `css/auth.css`, con `prefers-reduced-motion`.
 - `css/base.css`: estilos de `.view-loading` y `.view-load-error`.
 
 ## 3. Archivo de más de 3 meses — RESUELTO (2026-12-26)
@@ -109,3 +109,48 @@ Este archivo conserva el análisis y las decisiones propuestas para no depender 
 - 2026-12-26: resuelto el punto 2: carga diferida de Notas/Timeline/Finanzas/ItemForm, switchView asíncrono con token de carrera, y loader de boot de 4 pasos ligado a eventos reales.
 - 2026-12-26: resuelto el punto 3: archivo calculado de tareas completadas con más de 3 meses; ocultas del árbol, buscables y marcadas como `Archivado` en búsqueda/tags/detalle.
 - 2026-12-26: resuelto el punto 4: sección de inversiones dentro de Finanzas con alta, aportes, retiros, actualización de valor, historial, proyección y tasa diaria TWR; sync actualizado sin migración.
+- 2026-12-26: breadcrumb de ancestros en detalle de Finanzas (gastos/productos y demás ítems) y loader lineal bajo el nav en lugar de pantalla de cuatro pasos.
+- 2026-12-26: Timeline ordenado con fechas más recientes primero; clic en tarjeta corregido y tareas pueden cambiar de estado (finalizar) desde detalle y edición.
+- 2026-12-26: corregido el falso «Atrasado» en Timeline: el conteo ahora es por días calendario (`calcularEstadoTimeline` en `helpers.js`) y respeta estado de tarea (`Completada`, `En curso`, `Pausada`); una tarea pendiente solo es `Atrasada` si su `fecha_fin` venció. Tipo correcto para Suscripción y Gasto; gastos pagados y pagos vencidos con etiquetas propias.
+- 2026-12-26: corregido fallo al guardar inversiones: `items.type` era `VARCHAR(10)` y los tipos `inversion_movimiento`/`inversion_valoracion` (20) provocaban 500 en sync. `migration.sql` amplía `items.type` a `VARCHAR(32)` y `items_finanza.id` a `VARCHAR(64)`; migración aplicada en producción.
+- 2026-12-27: Finanzas e Inversiones convertidos en acordeones exclusivos: Inversiones arriba (cerrado por defecto, con `+ Nueva inversión` en el encabezado) y Finanzas abajo (abierto por defecto, con resumen, suscripciones, gastos y ahorros). Abrir uno cierra el otro para evitar scroll entre secciones.
+
+## Análisis: productos de gasto (2026-12-27)
+
+Solicitud: capturar productos por cantidad + costo total (ej. 50 g / 1.5 kg por $10) con precio unitario calculado y modo unitario/total; sugerencias al escribir (lazy o precarga); recompra con precio editable y opciones de precios más usados; inputs numéricos vacíos en lugar de `0`. Sin implementar aún.
+
+### Hallazgos (15: 4 de estado actual, 4 de modelo/datos, 4 de UX/flujo, 3 de validación)
+
+**Estado actual / contradicciones (`C`)**
+
+- `C1` `itemForm.js:109-116` solo ofrece `+ Agregar producto` dentro del alta de un gasto. Al editar un gasto existente (`itemForm.js:421-425`) la tabla de productos arranca vacía y `childrenData` se ignora; no hay botón para agregar producto desde el detalle de un gasto ya creado (`finanzaView.js:650-676` solo lista productos).
+- `C2` El monto del producto se recalcula como `cantidad × precio_unitario` (`helpers.js:132-145`, `itemForm.js:381-383`) y `monto` solo es respaldo cuando el P.U. es 0. El total capturado no sobrevive si el P.U. se redondea.
+- `C3` `items_finanza.precio_unitario` es `DECIMAL(12,2)` y `cantidad` `NUMERIC(12,3)` (`migration.sql:25-32`). Ejemplo: $10 / 1.5 kg = 6.666… → 6.67 → 1.5 × 6.67 = $10.005 → $10.01, se pierde el total exacto.
+- `C4` `fz-detail-rebuy` (`finanzaView.js:390-403`) clona ítem e hijos de inmediato con el mismo precio/cantidad; no pide precio nuevo. Además, recomprar un producto crea la copia como gasto raíz (`parent_id: null`), no como producto del mismo padre.
+
+**Modelo / datos (`D`)**
+
+- `D1` Un producto por total no necesita un tipo nuevo: sigue siendo `gasto` hijo con `cantidad`, `precio_unitario` y `monto`. Opción mínima sin migración: guardar `monto` = total exacto y `precio_unitario = 0`; `importeGasto()` ya respeta `monto` cuando P.U. es 0 (`helpers.js:141-145`) y el P.U. mostrado se deriva como `monto / cantidad`. Alternativa: ampliar `precio_unitario` a `NUMERIC(18,6)` o agregar columna de modo; requiere migración + `sync.php`.
+- `D2` `montoGastoArbol()` usa `propioGasto()` para nodos con hijos (`helpers.js:168-173`); un producto hoja en modo total sí funciona con el respaldo de `monto`, pero un gasto padre en modo total necesitaría ajustar la suma para no contar 0. Revisar antes de permitir modo total en padres con productos.
+- `D3` No existe catálogo de productos ni endpoint: los productos son gastos hijos ya presentes en `store.items` (cargados completos en local/sync). El “lazy loader” no requiere red: es construir un índice local al primer foco/escritura y cachearlo; una carga por servidor sería innecesaria.
+- `D4` Unidad de medida (g, kg, ml, L, pieza): `cantidad` es solo número; no hay campo `unidad`. Sin unidad, “$6.67” no dice si es por kg o por pieza y comparar presentaciones (50 g vs 1.5 kg) requiere normalizar o al menos mostrar la unidad. Fase 1 puede llevar la unidad en el título; fase 2 requeriría columna `unidad` (migración + sync + formulario).
+
+**UX / flujo (`U`)**
+
+- `U1` Dos modos por fila de producto: “Por unidad” (cantidad + P.U., como hoy) y “Por total” (cantidad + costo total; P.U. calculado y mostrado en solo lectura). El botón de agregar puede ofrecer ambas variantes: `+ Producto` y `+ Producto por total`.
+- `U2` Sugerencias al escribir nombre: índice normalizado (trim, minúsculas, sin acentos) por título de producto, ordenado por uso reciente/frecuencia; al elegir una sugerencia rellenar nombre y, si aplica, última presentación/precio. Mostrar máximo 6-8 opciones y escapar HTML.
+- `U3` Precio con opciones más usadas: para el producto escrito, agrupar precios históricos normalizados y ordenar por frecuencia y luego por uso más reciente; mostrar 3-5 opciones con contexto (`$25 · 1 L · usado 4 veces`). En modo total, la opción debe indicar si rellena total o P.U. y la cantidad/presentación.
+- `U4` Recompra: sustituir el clon directo por un formulario breve precargado (productos del gasto padre o campos del producto solo) que permita cambiar cantidad y precio/total antes de crear la copia pendiente. Decidir si la copia de un producto sigue naciendo como gasto raíz (comportamiento actual) o se puede colgar de un padre.
+
+**Validación / higiene (`V`)**
+
+- `V1` Inputs numéricos actualmente nacen con `0`/`1` (`itemForm.js:78,93,98,296-297`; `finanzaView.js:776,834,838,857,863`) y el guardado usa `parseFloat(...) || 0` o `|| 1` (`itemForm.js:370-371,379,417-418`; `finanzaView.js:561,577-578,586-587`). Un vacío se convierte silenciosamente en 0 o 1. Deben renderizarse vacíos con `placeholder`, y validar requeridos (cantidad > 0) en lugar de asumir 1.
+- `V2` El precio unitario derivado puede tener más de 2 decimales; si se muestra en tabla/detalle hay que formatearlo (p. ej. 4 decimales) sin redondear el total guardado.
+- `V3` Pruebas disponibles al implementar: `node --check`, pruebas Node con stubs para cálculo de total/P.U., índice de sugerencias (frecuencia/orden/normalización), parseo de inputs vacíos y clonación de recompra; `php -l api/sync.php` solo si se toca sync/migración.
+
+### Recomendación de arranque
+
+1. `D1`/`U1`: modo por total usando campos existentes (`monto` exacto, `precio_unitario = 0`, P.U. derivado) y dos botones de alta; sin migración mientras no se pida unidad explícita.
+2. `D3`/`U2`/`U3`: índice local perezoso de productos + autocompletado de nombre y precios frecuentes, reutilizable en alta y recompra.
+3. `U4`: formulario de recompra precargado con precio editable.
+4. `V1`: inputs numéricos vacíos con placeholder y validación de vacíos.

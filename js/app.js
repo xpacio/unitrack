@@ -398,32 +398,22 @@ async function initApp() {
 
 const BOOT_STEP_LABELS = ['Verificando sesión', 'Preparando datos locales', 'Preparando la vista', 'Listo'];
 function setBootStage(step) {
-  const loader = document.getElementById('boot-loader');
-  if (!loader) return;
-  const steps = [...loader.querySelectorAll('.boot-step')];
-  steps.forEach((el, index) => {
-    el.classList.toggle('is-on', index < step);
-    el.classList.toggle('is-active', index === step);
-  });
-  const done = step >= steps.length;
-  loader.classList.toggle('is-done', done);
-  const label = done ? 'Listo' : (BOOT_STEP_LABELS[step] || 'Cargando UniTrack');
-  document.getElementById('boot-screen')?.setAttribute('aria-label', label);
-}
-
-function hideBootScreen() {
-  document.getElementById('boot-screen')?.classList.add('hidden');
+  const line = document.getElementById('boot-line');
+  if (!line) return;
+  const done = step >= 4;
+  line.hidden = done;
+  line.setAttribute('aria-label', done ? 'Listo' : (BOOT_STEP_LABELS[step] || 'Cargando UniTrack'));
 }
 
 function showApp() {
   setBootStage(4);
-  hideBootScreen();
   document.getElementById('view-auth').classList.add('hidden');
+  document.getElementById('view-reset-pw').classList.add('hidden');
   document.getElementById('app').classList.remove('hidden');
 }
 
 function showAuth() {
-  hideBootScreen();
+  setBootStage(4);
   clearSearchSession();
   document.getElementById('app').classList.add('hidden');
   document.getElementById('view-auth').classList.remove('hidden');
@@ -431,7 +421,7 @@ function showAuth() {
 }
 
 function showResetPw() {
-  hideBootScreen();
+  setBootStage(4);
   document.getElementById('app').classList.add('hidden');
   document.getElementById('view-auth').classList.add('hidden');
   document.getElementById('view-reset-pw').classList.remove('hidden');
@@ -766,6 +756,8 @@ async function onAuthenticated() {
   }
   localStorage.removeItem('unified_items');
   if (!store) {
+    document.getElementById('view-auth')?.classList.add('hidden');
+    document.getElementById('app')?.classList.remove('hidden');
     await initApp();
   } else {
     showApp();

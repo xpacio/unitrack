@@ -3,7 +3,7 @@ import { capturarRecibo, actualizarMuestraOcr } from '../components/ocrGasto.js'
 import { contar as contarRecibosPendientes } from '../ocrQueue.js';
 
 const TIPOS_OCR = ['oxxo', 'supermercado', 'gasolina', 'luz', 'restaurante', 'farmacia', 'otro'];
-import { todayLocalStr, parseLocalDate, esc, escAttr, renderMarkdown, importeGasto, propioGasto, hijosGasto, montoGastoArbol, esGastoPagado, getTaskStateIcon, getTypeIcon, calcularMetricasInversion } from '../helpers.js';
+import { todayLocalStr, parseLocalDate, esc, escAttr, renderMarkdown, importeGasto, propioGasto, hijosGasto, montoGastoArbol, esGastoPagado, esElementoArchivado, getTaskStateIcon, getTypeIcon, calcularMetricasInversion } from '../helpers.js';
 
 export class FinanzaView {
   constructor(store, form, onTagClick) {
@@ -11,6 +11,7 @@ export class FinanzaView {
     this.form = form;
     this.onTagClick = onTagClick;
     this.container = document.getElementById('view-finanzas');
+    this._accordionOpen = { inversiones: false, finanzas: true };
     this._delegateEvents();
     this.render();
     window.addEventListener('ocr-cola-cambio', (e) => {
@@ -144,23 +145,63 @@ export class FinanzaView {
     const totales = this.store.getTotalesMes();
     const gastosCount = this.store.items.filter(i => i.type === 'gasto' && !this.store._isGastoChild(i)).length;
 
-    let html = `<div class="fz-wrapper">`;
+    const contenidoFinanzas = this.renderResumen(totales)
+      + this.renderSuscripciones(suscripciones)
+      + this.renderGastos()
+      + this.renderAhorros(ahorros)
+      + (suscripciones.length === 0 && gastosCount === 0 && ahorros.length === 0 && inversiones.length === 0
+        ? this.emptyState()
+        : '');
 
-    html += this.renderResumen(totales);
-    html += this.renderSuscripciones(suscripciones);
-    html += this.renderGastos();
-    html += this.renderAhorros(ahorros);
-    html += this.renderInversiones(inversiones);
-
-    if (suscripciones.length === 0 && gastosCount === 0 && ahorros.length === 0 && inversiones.length === 0) {
-      html += this.emptyState();
-    }
-
-    html += `</div>`;
+    const html = `<div class="fz-wrapper">
+      ${this.renderAcordeon('inversiones', 'Inversiones', inversiones.length, this.renderInversiones(inversiones), '<button class="btn btn-secondary fz-inv-add" id="fz-inv-add" type="button">+ Nueva inversión</button>')}
+      ${this.renderAcordeon('finanzas', 'Finanzas', null, contenidoFinanzas)}
+    </div>`;
     this.container.innerHTML = html;
     contarRecibosPendientes()
       .then((count) => this._actualizarRecibosPendientes(count))
       .catch(() => {});
+  }
+
+  renderAcordeon(seccion, titulo, cantidad, contenido, accionHeader = '') {
+    const abierto = this._accordionOpen[seccion] === true;
+    const count = cantidad === null ? '' : ` <span class="fz-acc-count">(${cantidad})</span>`;
+    return `
+      <section class="fz-acc${abierto ? ' open' : ''}" data-fz-acc-section="${seccion}">
+        <div class="fz-acc-head-row">
+          <button class="fz-acc-toggle" type="button" data-fz-acc-toggle="${seccion}" aria-expanded="${abierto}" aria-controls="fz-acc-body-${seccion}">
+            <span class="fz-acc-title">${titulo}${count}</span>
+            <span class="fz-acc-chevron" aria-hidden="true">▾</span>
+          </button>
+          ${accionHeader}
+        </div>
+        <div class="fz-acc-body" id="fz-acc-body-${seccion}"${abierto ? '' : ' hidden'}>${contenido}</div>
+      </section>`;
+  }
+
+  _applyAccordionState() {
+    for (const el of this.container.querySelectorAll('[data-fz-acc-section]')) {
+      const sec = el.dataset.fzAccSection;
+      const abierto = this._accordionOpen[sec] === true;
+      el.classList.toggle('open', abierto);
+      el.querySelector('[data-fz-acc-toggle]')?.setAttribute('aria-expanded', String(abierto));
+      const body = el.querySelector('.fz-acc-body');
+      if (body) body.hidden = !abierto;
+    }
+  }
+
+  _toggleAccordion(seccion) {
+    const abrir = !this._accordionOpen[seccion];
+    this._accordionOpen = { inversiones: false, finanzas: false };
+    if (abrir) this._accordionOpen[seccion] = true;
+    this._applyAccordionState();
+  }
+
+  _abrirAcordeon(seccion) {
+    if (this._accordionOpen[seccion]) return;
+    this._accordionOpen = { inversiones: false, finanzas: false };
+    this._accordionOpen[seccion] = true;
+    this._applyAccordionState();
   }
 
   renderResumen(totales) {
@@ -304,10 +345,7 @@ export class FinanzaView {
   }
 
   renderInversiones(items) {
-    let html = `<div class="fz-section"><div class="fz-section-head">
-      <h3 class="fz-section-title">Inversiones (${items.length})</h3>
-      <button class="btn btn-secondary fz-inv-add" id="fz-inv-add" type="button">+ Nueva inversión</button>
-    </div>`;
+    let html = `<div class="fz-section fz-inv-section">`;
     if (items.length === 0) {
       html += `<p class="fz-inv-empty">Aún no hay inversiones registradas.</p></div>`;
       return html;
@@ -344,6 +382,12 @@ export class FinanzaView {
 
   _delegateEvents() {
     this.container.addEventListener('click', (e) => {
+      const accToggle = e.target.closest('[data-fz-acc-toggle]');
+      if (accToggle) {
+        this._toggleAccordion(accToggle.dataset.fzAccToggle);
+        return;
+      }
+
       const tag = e.target.closest('.tag-clickable');
       if (tag && this.onTagClick) {
         this.onTagClick(tag.dataset.tag);
@@ -351,6 +395,7 @@ export class FinanzaView {
       }
 
       if (e.target.closest('#fz-inv-add')) {
+        this._abrirAcordeon('inversiones');
         this.openNuevaInversion();
         return;
       }
@@ -409,6 +454,14 @@ export class FinanzaView {
       const tag = e.target.closest('.tag-clickable');
       if (tag && this.onTagClick) {
         this.onTagClick(tag.dataset.tag);
+        return;
+      }
+
+      const bc = e.target.closest('.bc-link');
+      if (bc) {
+        e.preventDefault();
+        const navItem = this.store.getById(bc.dataset.id);
+        if (navItem) this.openDetail(navItem);
         return;
       }
 
@@ -692,11 +745,14 @@ export class FinanzaView {
     const actions = document.getElementById('panel-actions');
     document.getElementById('panel-close').onclick = () => panel.classList.remove('open');
 
-    title.textContent = item.type === 'suscripcion' ? 'Suscripción'
-      : item.type === 'gasto' ? 'Gasto'
-      : item.type === 'ahorro' ? 'Ahorro'
-      : item.type === 'inversion' ? 'Inversión'
-      : 'Detalle';
+    const ancestors = this.store.getAncestors(item.id);
+    const breadcrumb = ancestors.map(a =>
+      `<span class="bc-link" data-id="${a.id}">${esc(a.title)}</span>`
+    ).join(' › ');
+    const archivedMark = esElementoArchivado(item) ? ' <span class="archive-badge">Archivado</span>' : '';
+    title.innerHTML = breadcrumb
+      ? `<span style="font-size:13px;color:var(--text-secondary);font-weight:400;">${breadcrumb} › </span><span style="font-weight:600;">${esc(item.title)}</span>${archivedMark}`
+      : `${esc(item.title)}${archivedMark}`;
 
     body.innerHTML = this.renderDetail(item);
     const pegCnt = clipboard.getCutCount();
