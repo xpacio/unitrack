@@ -20,16 +20,20 @@ require_once __DIR__ . '/OcrPlantillas.php';
  */
 final class OcrReader
 {
-  /** Segundos antes de matar el subproceso de OCR/PDF. */
-  private const TIMEOUT = 25;
+  /**
+   * Segundos antes de matar el subproceso de OCR/PDF. En prod el FPM corta la
+   * petición a los 60 s (request_terminate_timeout): 30 s por paso y 50 s de
+   * presupuesto total dejan margen para preprocesado y respuesta.
+   */
+  private const TIMEOUT = 30;
   /** Solo la primera página: un recibo es de una hoja (y acota el bombeo). */
   private const PAGINAS = 1;
   /** Resolución del rasterizado para OCR: más no mejora y pesa. */
   private const DPI = 200;
   /** Lado largo máximo al rasterizar: A4 a 200 dpi (11.69 in × 200). */
   private const MAX_PX = 2339;
-  /** Techo total de la lectura (rasterizar + dos pasadas de OCR). */
-  private const PRESUPUESTO = 40;
+  /** Techo total de la lectura (rasterizar + pase principal y respaldo de OCR). */
+  private const PRESUPUESTO = 50;
   /** Debajo de esto el PDF se considera escaneo y va a OCR. */
   private const MIN_TEXTO = 40;
 
@@ -161,47 +165,65 @@ final class OcrReader
   }
 
   /**
-   * OCR de una imagen. `$psm` se pasa a tesseract cuando hace falta un segundo
-   * pase: el papel imprime fecha y hora en celdas contiguas y el pase normal
+   * OCR de una imagen con `--psm` explícito (4 principal, 11 de respaldo):
+   * el papel imprime fecha y hora en celdas contiguas y el pase normal
    * (psm 3) atrapa una u otra.
    */
-  private function ocr(string $imagen, int $psm = 0): string
+  private function ocr(string $imagen, int $psm = 4, bool $unHilo = false): string
   {
     $cmd = ['tesseract', $imagen, '-', '-l', 'spa+eng'];
     if ($psm > 0) {
       $cmd[] = '--psm';
       $cmd[] = (string) $psm;
     }
-    return $this->ejecutar($cmd);
+    // psm 11 (sparse) con OMP por default cuesta ~34 s en prod contra ~17 s
+    // con un hilo; en el pase normal no aporta y se deja el default.
+    $env = $unHilo ? array_merge(getenv(), ['OMP_THREAD_LIMIT' => '1']) : null;
+    return $this->ejecutar($cmd, null, $env);
   }
 
   /**
-   * Texto de una imagen con doble pase: sparse (psm 11) primero, normal como
-   * complemento. Si el presupuesto se agota entre pases, se conserva lo que el
-   * primero ya leyó.
+   * Texto de una imagen: pase principal psm 4 (rápido y conserva la hora) y
+   * respaldo sparse (psm 11) solo si el texto no alcanza MIN_TEXTO o faltan
+   * hora/importe. Si el presupuesto se agota antes del respaldo, se conserva
+   * lo que el pase principal ya leyó.
    */
   private function ocrConHora(string $imagen): string
   {
-    $sparse = $this->ocr($imagen, 11);
+    $principal = $this->ocr($imagen, 4);
+    if (!$this->necesitaRespaldo($principal)) {
+      return $principal;
+    }
     $quedan = $this->deadline !== null ? $this->deadline - microtime(true) : null;
     if ($quedan !== null && $quedan < 6) {
-      if ($sparse !== '') {
-        return $sparse;
+      if ($principal !== '') {
+        return $principal;
       }
       throw new RuntimeException('Tiempo de lectura agotado (' . self::PRESUPUESTO . 's)');
     }
     try {
-      $normal = $this->ocr($imagen);
+      $sparse = $this->ocr($imagen, 11, true);
     } catch (RuntimeException $e) {
-      if ($sparse !== '') {
-        return $sparse;
+      if ($principal !== '') {
+        return $principal;
       }
       throw $e;
     }
-    if ($sparse === '') {
-      return $normal;
+    if ($principal === '') {
+      return $sparse;
     }
-    return $normal === '' ? $sparse : $sparse . "\n" . $normal;
+    return $sparse === '' ? $principal : $principal . "\n" . $sparse;
+  }
+
+  /** true si el pase principal no bastó (poco texto o falta hora/importe). */
+  private function necesitaRespaldo(string $texto): bool
+  {
+    if (strlen(preg_replace('/\s+/', '', $texto) ?? '') < self::MIN_TEXTO) {
+      return true;
+    }
+    $det = OcrDetector::detectar($texto);
+    $campos = OcrPlantillas::extraer($texto, $det['tipo']);
+    return $campos['hora'] === null || $campos['importe'] === null;
   }
 
   /**
@@ -210,7 +232,7 @@ final class OcrReader
    *
    * @param array<int, string> $cmd
    */
-  private function ejecutar(array $cmd, ?int $timeout = null): string
+  private function ejecutar(array $cmd, ?int $timeout = null, ?array $env = null): string
   {
     $limite = $timeout ?? self::TIMEOUT;
     if ($this->deadline !== null) {
@@ -221,7 +243,7 @@ final class OcrReader
       $limite = min($limite, $restante);
     }
     $tuberias = [];
-    $proceso = proc_open($cmd, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $tuberias);
+    $proceso = proc_open($cmd, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $tuberias, null, $env);
     if (!is_resource($proceso)) {
       throw new RuntimeException('No se pudo ejecutar ' . $cmd[0]);
     }
