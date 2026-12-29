@@ -21,11 +21,11 @@ require_once __DIR__ . '/OcrPlantillas.php';
 final class OcrReader
 {
   /**
-   * Segundos antes de matar el subproceso de OCR/PDF. En prod el FPM corta la
-   * petición a los 60 s (request_terminate_timeout): 30 s por paso y 50 s de
-   * presupuesto total dejan margen para preprocesado y respuesta.
+   * Segundos antes de matar el subproceso de OCR/PDF. El OCR corre por CLI
+   * (cron de api/ocr/procesar_trabajos.php), no por FPM: ~60 s por paso y
+   * ~120 s de presupuesto total.
    */
-  private const TIMEOUT = 30;
+  private const TIMEOUT = 60;
   /** Solo la primera página: un recibo es de una hoja (y acota el bombeo). */
   private const PAGINAS = 1;
   /** Resolución del rasterizado para OCR: más no mejora y pesa. */
@@ -33,7 +33,7 @@ final class OcrReader
   /** Lado largo máximo al rasterizar: A4 a 200 dpi (11.69 in × 200). */
   private const MAX_PX = 2339;
   /** Techo total de la lectura (rasterizar + pase principal y respaldo de OCR). */
-  private const PRESUPUESTO = 50;
+  private const PRESUPUESTO = 120;
   /** Debajo de esto el PDF se considera escaneo y va a OCR. */
   private const MIN_TEXTO = 40;
 
@@ -165,11 +165,10 @@ final class OcrReader
   }
 
   /**
-   * OCR de una imagen con `--psm` explícito (4 principal, 11 de respaldo):
-   * el papel imprime fecha y hora en celdas contiguas y el pase normal
-   * (psm 3) atrapa una u otra.
+   * OCR de una imagen con `--psm` explícito (11 principal, 4 de respaldo):
+   * el pase sparse (psm 11) es el que mejor lee los importes de los recibos.
    */
-  private function ocr(string $imagen, int $psm = 4, bool $unHilo = false): string
+  private function ocr(string $imagen, int $psm = 11, bool $unHilo = false): string
   {
     $cmd = ['tesseract', $imagen, '-', '-l', 'spa+eng'];
     if ($psm > 0) {
@@ -183,14 +182,14 @@ final class OcrReader
   }
 
   /**
-   * Texto de una imagen: pase principal psm 4 (rápido y conserva la hora) y
-   * respaldo sparse (psm 11) solo si el texto no alcanza MIN_TEXTO o faltan
-   * hora/importe. Si el presupuesto se agota antes del respaldo, se conserva
-   * lo que el pase principal ya leyó.
+   * Texto de una imagen: pase principal sparse (psm 11, el que mejor lee los
+   * importes) y respaldo normal (psm 4) solo si el texto no alcanza MIN_TEXTO
+   * o faltan hora/importe. Si el presupuesto se agota antes del respaldo, se
+   * conserva lo que el pase principal ya leyó.
    */
   private function ocrConHora(string $imagen): string
   {
-    $principal = $this->ocr($imagen, 4);
+    $principal = $this->ocr($imagen, 11, true);
     if (!$this->necesitaRespaldo($principal)) {
       return $principal;
     }
@@ -202,7 +201,7 @@ final class OcrReader
       throw new RuntimeException('Tiempo de lectura agotado (' . self::PRESUPUESTO . 's)');
     }
     try {
-      $sparse = $this->ocr($imagen, 11, true);
+      $respaldo = $this->ocr($imagen, 4);
     } catch (RuntimeException $e) {
       if ($principal !== '') {
         return $principal;
@@ -210,9 +209,9 @@ final class OcrReader
       throw $e;
     }
     if ($principal === '') {
-      return $sparse;
+      return $respaldo;
     }
-    return $sparse === '' ? $principal : $principal . "\n" . $sparse;
+    return $respaldo === '' ? $principal : $principal . "\n" . $respaldo;
   }
 
   /** true si el pase principal no bastó (poco texto o falta hora/importe). */

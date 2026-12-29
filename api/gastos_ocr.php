@@ -2,15 +2,15 @@
 declare(strict_types=1);
 
 /**
- * POST /api/gastos_ocr.php — lee una FOTO de recibo (campo multipart `foto`),
- * la guarda fuera del docroot, corre OcrReader y devuelve campos prellenados
- * para un gasto. No toca base de datos: el OCR es solo lectura del recibo.
+ * POST /api/gastos_ocr.php — valida una FOTO de recibo (campo multipart
+ * `foto`), la guarda fuera del docroot y encola un trabajo en `ocr_trabajos`.
+ * El OCR corre después por cron (api/ocr/procesar_trabajos.php); la respuesta
+ * es 202 con `trabajo_id` y el estado se consulta en gastos_ocr_estado.php.
  */
 
 require __DIR__ . '/db.php';
 require __DIR__ . '/ocr/OcrSubida.php';
 require __DIR__ . '/ocr/OcrAlmacen.php';
-require __DIR__ . '/ocr/OcrReader.php';
 
 header('Content-Type: application/json');
 
@@ -30,7 +30,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
   responder(405, ['ok' => false, 'error' => 'Method not allowed']);
 }
 
-$userId = (string) $_SESSION['user_id'];
+$userId = (int) $_SESSION['user_id'];
 
 $header = (string) ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? '');
 $sessionToken = (string) ($_SESSION['csrf_token'] ?? '');
@@ -63,51 +63,49 @@ if ($ext === null) {
   responder(422, ['ok' => false, 'error' => 'Solo se aceptan fotos JPEG, PNG o WebP']);
 }
 
+const MAX_TRABAJOS_ACTIVOS = 3;
+
 try {
-  $candado = OcrAlmacen::bloquear($userId);
-} catch (RuntimeException $e) {
+  $activosStmt = $pdo->prepare(
+    "SELECT COUNT(*) FROM ocr_trabajos WHERE user_id = :user_id AND estado IN ('pendiente', 'procesando')"
+  );
+  $activosStmt->execute(['user_id' => $userId]);
+  $activos = (int) $activosStmt->fetchColumn();
+} catch (PDOException $e) {
   responder(500, ['ok' => false, 'error' => 'No se pudo iniciar el OCR']);
 }
-if ($candado === null) {
-  responder(429, ['ok' => false, 'error' => 'Ya hay un OCR en curso para este usuario']);
+if ($activos >= MAX_TRABAJOS_ACTIVOS) {
+  responder(429, ['ok' => false, 'error' => 'Ya hay demasiados OCR en curso para este usuario']);
 }
 
 try {
-  if (!OcrAlmacen::permitirTasa($userId)) {
-    OcrAlmacen::liberar($candado);
+  if (!OcrAlmacen::permitirTasa((string) $userId)) {
     responder(429, ['ok' => false, 'error' => 'Límite de 20 OCR por hora alcanzado']);
   }
   $fotoId = OcrAlmacen::guardar($tmp, $ext);
 } catch (RuntimeException $e) {
-  OcrAlmacen::liberar($candado);
   responder(500, ['ok' => false, 'error' => 'No se pudo almacenar la foto']);
 }
 
 try {
-  $resultado = (new OcrReader())->leer(OcrAlmacen::rutaDe($fotoId));
+  $insertStmt = $pdo->prepare(
+    "INSERT INTO ocr_trabajos (user_id, foto_ruta) VALUES (:user_id, :foto_ruta) RETURNING id"
+  );
+  $insertStmt->execute(['user_id' => $userId, 'foto_ruta' => $fotoId]);
+  $trabajoId = (string) $insertStmt->fetchColumn();
+  if ($trabajoId === '') {
+    throw new RuntimeException('No se obtuvo el identificador del trabajo.');
+  }
 } catch (Throwable $e) {
-  // Decisión: si el OCR falla se borra la foto recién guardada para no dejar
-  // recibos huérfanos ocupando disco; el usuario vuelve a intentar con otra foto.
+  // Si falla el encolado se borra la foto recién guardada para no dejar
+  // recibos huérfanos ocupando disco.
   OcrAlmacen::borrar($fotoId);
-  OcrAlmacen::liberar($candado);
-  responder(422, ['ok' => false, 'error' => 'No se pudo leer el recibo: ' . $e->getMessage()]);
-}
-OcrAlmacen::liberar($candado);
-
-// El texto OCR puede ser largo; se recorta a ~20 000 bytes (sin partir UTF-8)
-// para mantener la respuesta razonable al enviarlo luego en la muestra.
-$texto = (string) ($resultado['texto'] ?? '');
-if (strlen($texto) > 20000) {
-  $texto = mb_strcut($texto, 0, 20000, 'UTF-8');
+  responder(500, ['ok' => false, 'error' => 'No se pudo encolar el OCR']);
 }
 
-responder(200, [
+responder(202, [
   'ok' => true,
+  'trabajo_id' => $trabajoId,
+  'estado' => 'pendiente',
   'foto_id' => $fotoId,
-  'campos' => $resultado['campos'],
-  'tipo' => $resultado['tipo'],
-  'confianza' => $resultado['confianza'],
-  'confiable' => $resultado['confiable'],
-  'via' => $resultado['via'],
-  'texto' => $texto,
 ]);

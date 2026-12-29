@@ -1,6 +1,6 @@
 import * as clipboard from '../clipboard.js';
 import { capturarRecibo, actualizarMuestraOcr } from '../components/ocrGasto.js';
-import { contar as contarRecibosPendientes } from '../ocrQueue.js';
+import { contar as contarRecibosPendientes, trabajosEnProceso } from '../ocrQueue.js';
 
 const TIPOS_OCR = ['oxxo', 'supermercado', 'gasolina', 'luz', 'restaurante', 'farmacia', 'otro'];
 import { todayLocalStr, parseLocalDate, esc, escAttr, renderMarkdown, importeGasto, propioGasto, hijosGasto, montoGastoArbol, esGastoPagado, esElementoArchivado, getTaskStateIcon, getTypeIcon, calcularMetricasInversion } from '../helpers.js';
@@ -17,6 +17,14 @@ export class FinanzaView {
     window.addEventListener('ocr-cola-cambio', (e) => {
       this._actualizarRecibosPendientes(e.detail?.count ?? 0);
     });
+    window.addEventListener('ocr-procesando', (e) => {
+      this._actualizarBotonOcr(e.detail?.activos ?? 0);
+    });
+  }
+
+  _actualizarBotonOcr(activos = trabajosEnProceso()) {
+    const label = this.container.querySelector('#fz-ocr-btn-label');
+    if (label) label.textContent = activos > 0 ? 'Procesando…' : 'Capturar recibo';
   }
 
   _actualizarRecibosPendientes(count) {
@@ -36,7 +44,7 @@ export class FinanzaView {
       await capturarRecibo(file);
     } finally {
       if (btn) btn.disabled = false;
-      if (label) label.textContent = 'Capturar recibo';
+      if (label) label.textContent = trabajosEnProceso() > 0 ? 'Procesando…' : 'Capturar recibo';
       this._actualizarRecibosPendientes(await contarRecibosPendientes());
     }
   }

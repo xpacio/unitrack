@@ -68,3 +68,21 @@ ALTER TABLE items ALTER COLUMN type TYPE VARCHAR(32);
 
 -- Alinear la PK de finanzas con `items.id` para futuros identificadores largos.
 ALTER TABLE items_finanza ALTER COLUMN id TYPE VARCHAR(64);
+
+-- Cola de trabajos OCR asíncronos (los procesa api/ocr/procesar_trabajos.php por cron).
+CREATE TABLE IF NOT EXISTS ocr_trabajos (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated TIMESTAMPTZ NOT NULL DEFAULT now(),
+  iniciado TIMESTAMPTZ NULL,
+  foto_ruta TEXT NOT NULL,
+  via TEXT,
+  estado TEXT NOT NULL DEFAULT 'pendiente' CHECK (estado IN ('pendiente', 'procesando', 'listo', 'error')),
+  resultado JSONB,
+  error TEXT NULL,
+  intentos INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_ocr_trabajos_estado_created ON ocr_trabajos(estado, created);
+CREATE INDEX IF NOT EXISTS idx_ocr_trabajos_user_estado ON ocr_trabajos(user_id, estado);

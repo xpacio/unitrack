@@ -1,6 +1,6 @@
 // Captura de recibos para gastos: reduce la imagen en canvas, la envía al OCR
 // y, si no hay red o falla la subida, la guarda en la cola offline.
-import { enqueue, subirFoto, MAX_PENDIENTES, obtenerCsrfToken } from '../ocrQueue.js';
+import { enqueue, subirFoto, seguirTrabajoOcr, MAX_PENDIENTES, obtenerCsrfToken } from '../ocrQueue.js';
 import { logEvent } from '../logger.js';
 import { todayLocalStr } from '../helpers.js';
 
@@ -194,9 +194,15 @@ export async function capturarRecibo(file) {
   const res = await subirFoto(reducido);
 
   if (res.ok) {
+    const data = res.data || {};
+    if (data.trabajo_id) {
+      logEvent('Recibo recibido; procesando…', 'info', 'ocr-lectura');
+      seguirTrabajoOcr(data.trabajo_id, data.foto_id || '');
+      return data;
+    }
     logEvent('Recibo leído por OCR.', 'success', 'ocr-lectura');
-    window.dispatchEvent(new CustomEvent('ocr-resultado', { detail: res.data }));
-    return res.data;
+    window.dispatchEvent(new CustomEvent('ocr-resultado', { detail: data }));
+    return data;
   }
 
   if (res.status === 401 || res.status === 403) {

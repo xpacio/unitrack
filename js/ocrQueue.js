@@ -1,6 +1,7 @@
 // Cola offline de recibos pendientes de OCR. Guarda blobs en IndexedDB y los
 // reenvía uno a uno a api/gastos_ocr.php cuando hay conexión.
 import { logEvent } from './logger.js';
+import { todayLocalStr } from './helpers.js';
 
 const DB_NAME = 'unitrack-ocr';
 const STORE = 'pendientes';
@@ -10,6 +11,19 @@ const ENDPOINT = '/api/gastos_ocr.php';
 let csrfTokenProvider = () => '';
 let procesando = false;
 let iniciada = false;
+let trabajosActivos = 0;
+
+const ESTADO_INTERVALO = 3000;
+const ESTADO_MAX_MS = 5 * 60 * 1000;
+
+export function trabajosEnProceso() {
+  return trabajosActivos;
+}
+
+function emitirProcesando() {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent('ocr-procesando', { detail: { activos: trabajosActivos } }));
+}
 
 export function setCsrfTokenProvider(provider) {
   if (typeof provider === 'function') csrfTokenProvider = provider;
@@ -114,6 +128,111 @@ export async function enqueue(blob) {
   return count;
 }
 
+export async function consultarEstado(trabajoId) {
+  let res;
+  try {
+    res = await fetch(`/api/gastos_ocr_estado.php?id=${encodeURIComponent(trabajoId)}`, {
+      method: 'GET',
+      credentials: 'include',
+    });
+  } catch (err) {
+    return { ok: false, status: 0, networkError: true, error: err?.message || 'Sin conexión' };
+  }
+  let data = null;
+  try {
+    data = await res.json();
+  } catch {
+    // respuesta sin JSON
+  }
+  if (res.ok && data && data.ok) {
+    return {
+      ok: true,
+      status: res.status,
+      estado: data.estado,
+      resultado: data.resultado,
+      error: data.error,
+      fotoId: data.foto_id,
+    };
+  }
+  return { ok: false, status: res.status, data, error: data?.error || `Error ${res.status}` };
+}
+
+export async function esperarOcr(trabajoId, fotoId = '') {
+  const inicio = Date.now();
+  while (Date.now() - inicio < ESTADO_MAX_MS) {
+    const res = await consultarEstado(trabajoId);
+    if (res.ok) {
+      if (res.estado === 'listo') {
+        return {
+          ok: true,
+          data: { ...(res.resultado || {}), foto_id: res.fotoId || fotoId || '' },
+        };
+      }
+      if (res.estado === 'error') {
+        return { ok: false, error: res.error || 'No se pudo leer el recibo.' };
+      }
+    } else if (res.status === 401 || res.status === 403) {
+      return { ok: false, auth: true, error: 'Tu sesión no es válida o expiró.' };
+    } else if (res.status === 400 || res.status === 404) {
+      return { ok: false, error: res.error || 'No se encontró el trabajo de OCR.' };
+    }
+    const restante = ESTADO_MAX_MS - (Date.now() - inicio);
+    if (restante <= 0) break;
+    await new Promise((resolve) => setTimeout(resolve, Math.min(ESTADO_INTERVALO, restante)));
+  }
+  return { ok: false, timeout: true, error: 'Tiempo de espera agotado' };
+}
+
+function emitirManual() {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent('ocr-manual', {
+    detail: {
+      type: 'gasto',
+      title: '',
+      content: '',
+      parent_id: null,
+      priority: null,
+      fecha_inicio: todayLocalStr(),
+      fecha_fin: '',
+      tags: [],
+      estado: 'pendiente',
+      monto: 0,
+      periodicidad: null,
+      meta: 0,
+      acumulado: 0,
+    },
+  }));
+}
+
+export function seguirTrabajoOcr(trabajoId, fotoId = '') {
+  if (!trabajoId) return Promise.resolve(null);
+  trabajosActivos++;
+  emitirProcesando();
+  return esperarOcr(trabajoId, fotoId).then((res) => {
+    trabajosActivos = Math.max(0, trabajosActivos - 1);
+    emitirProcesando();
+    if (res.ok) {
+      logEvent('Recibo leído por OCR.', 'success', 'ocr-lectura');
+      emitirResultado(res.data);
+      return res.data;
+    }
+    if (res.auth) {
+      logEvent('No se pudo leer el recibo: sesión o token inválido.', 'error', 'ocr-auth');
+      if (typeof window !== 'undefined') alert('Tu sesión no es válida o expiró. Vuelve a iniciar sesión.');
+      return null;
+    }
+    const msg = res.timeout
+      ? 'El recibo sigue en proceso; inténtalo más tarde o regístralo manualmente.'
+      : (res.error || 'No se pudo leer el recibo.');
+    logEvent(`OCR no disponible: ${msg}`, 'error', 'ocr-error');
+    if (typeof window !== 'undefined') {
+      alert(msg);
+      if (confirm('¿Registrar el gasto manualmente?')) emitirManual();
+    }
+    return null;
+  });
+}
+
 export async function subirFoto(blob) {
   const form = new FormData();
   const nombre = blob?.name || 'recibo.jpg';
@@ -170,8 +289,13 @@ export async function procesar() {
         await eliminarPendiente(pendiente.id);
         const count = await contar();
         emitirConteo(count);
-        logEvent('Recibo pendiente procesado por OCR.', 'success', 'ocr-cola');
-        emitirResultado(res.data);
+        if (res.data?.trabajo_id) {
+          logEvent('Recibo pendiente enviado; procesando…', 'info', 'ocr-cola');
+          seguirTrabajoOcr(res.data.trabajo_id, res.data.foto_id || '');
+        } else {
+          logEvent('Recibo pendiente procesado por OCR.', 'success', 'ocr-cola');
+          emitirResultado(res.data);
+        }
         continue;
       }
 
