@@ -1,5 +1,5 @@
 import { createItem } from '../store.js';
-import { esc, escAttr, TYPE_LABELS, renderTaskStateButtons, todayLocalStr, avanzarPeriodoSuscripcion } from '../helpers.js';
+import { esc, escAttr, TYPE_LABELS, renderTaskStateButtons, todayLocalStr, avanzarPeriodoSuscripcion, UNIDADES_MEDIDA, MODOS_CAPTURA, derivarProductoGasto, evaluarCotizador, opcionCotizadorAProducto, redondear } from '../helpers.js';
 import { logEvent } from '../logger.js';
 import { enviarMuestraOcr } from './ocrGasto.js';
 
@@ -12,6 +12,7 @@ export class ItemForm {
     this.parentId = null;
     this.tags = [];
     this._ocr = null;
+    this._cotizador = null;
     this.modal = document.getElementById('modal');
     this.title = document.getElementById('modal-title');
     this.body = document.getElementById('modal-body');
@@ -47,11 +48,153 @@ export class ItemForm {
   }
 
   close() {
+    this._cerrarCotizador();
     this.modal.classList.remove('open');
     this.currentId = null;
     this.parentId = null;
     this.tags = [];
     this._ocr = null;
+  }
+
+  // Cotizador efímero: no se guarda en Store ni en BD.
+  _abrirCotizador(row) {
+    this._cerrarCotizador();
+    this._cotizador = { row, overlay: null, opciones: [{ precio: '', cantidad: '', unidad: 'kg' }] };
+    const overlay = document.createElement('div');
+    overlay.className = 'cotizador-overlay';
+    overlay.innerHTML = `
+      <div class="cotizador-panel" role="dialog" aria-label="Cotizador">
+        <div class="cotizador-head">
+          <strong>Cotizador</strong>
+          <button type="button" class="btn btn-secondary cot-close" style="padding:2px 8px;font-size:12px;">✕</button>
+        </div>
+        <div class="cotizador-sub">Compara precio y cantidad; calcula costo por unidad base ($/kg, $/L o $/pza).</div>
+        <div class="cotizador-rows"></div>
+        <div class="cot-empty">Sin opciones. Agrega una fila para comparar.</div>
+        <div class="cot-error"></div>
+        <div class="cotizador-actions">
+          <button type="button" class="btn btn-secondary cot-add" style="font-size:12px;">+ Agregar opción</button>
+        </div>
+      </div>`;
+    this._cotizador.overlay = overlay;
+    document.body.appendChild(overlay);
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) { this._cerrarCotizador(); return; }
+      if (e.target.closest('.cot-close')) { this._cerrarCotizador(); return; }
+      if (e.target.closest('.cot-add')) {
+        this._cotizador.opciones.push({ precio: '', cantidad: '', unidad: 'kg' });
+        this._renderFilasCotizador();
+        return;
+      }
+      const removeBtn = e.target.closest('.cot-remove');
+      if (removeBtn) {
+        const idx = Number(removeBtn.dataset.index);
+        if (Number.isInteger(idx)) {
+          this._cotizador.opciones.splice(idx, 1);
+          this._renderFilasCotizador();
+        }
+        return;
+      }
+      const usarBtn = e.target.closest('.cot-usar');
+      if (usarBtn) {
+        const idx = Number(usarBtn.dataset.index);
+        this._usarOpcionCotizador(idx);
+      }
+    });
+    overlay.addEventListener('input', (e) => {
+      if (e.target.matches('.cot-precio, .cot-cantidad')) {
+        this._actualizarOpcionCotizador(e.target);
+      }
+    });
+    overlay.addEventListener('change', (e) => {
+      if (e.target.matches('.cot-unidad')) {
+        this._actualizarOpcionCotizador(e.target);
+      }
+    });
+    this._renderFilasCotizador();
+  }
+
+  _cerrarCotizador() {
+    if (this._cotizador?.overlay) {
+      this._cotizador.overlay.remove();
+    }
+    this._cotizador = null;
+  }
+
+  _actualizarOpcionCotizador(target) {
+    if (!this._cotizador) return;
+    const rowEl = target.closest('.cot-row');
+    if (!rowEl) return;
+    const idx = Number(rowEl.dataset.index);
+    const op = this._cotizador.opciones[idx];
+    if (!op) return;
+    if (target.matches('.cot-precio')) op.precio = target.value;
+    else if (target.matches('.cot-cantidad')) op.cantidad = target.value;
+    else if (target.matches('.cot-unidad')) op.unidad = target.value;
+    this._actualizarResultadosCotizador();
+  }
+
+  _renderFilasCotizador() {
+    if (!this._cotizador?.overlay) return;
+    const overlay = this._cotizador.overlay;
+    const cont = overlay.querySelector('.cotizador-rows');
+    const opciones = this._cotizador.opciones;
+    cont.innerHTML = opciones.map((op, i) => `
+      <div class="cot-row" data-index="${i}">
+        <input type="number" class="cot-precio" min="0" step="0.01" placeholder="Precio" value="${escAttr(String(op.precio))}">
+        <input type="number" class="cot-cantidad" min="0" step="0.001" placeholder="Cantidad" value="${escAttr(String(op.cantidad))}">
+        <select class="cot-unidad">${UNIDADES_MEDIDA.map(u => `<option value="${u}" ${op.unidad === u ? 'selected' : ''}>${u}</option>`).join('')}</select>
+        <span class="cot-resultado"></span>
+        <button type="button" class="btn btn-primary cot-usar" data-index="${i}" style="padding:2px 8px;font-size:12px;">Usar</button>
+        <button type="button" class="btn btn-danger cot-remove" data-index="${i}" title="Quitar" style="padding:2px 8px;font-size:12px;">×</button>
+      </div>`).join('');
+    overlay.querySelector('.cot-empty').style.display = opciones.length === 0 ? '' : 'none';
+    this._actualizarResultadosCotizador();
+  }
+
+  _actualizarResultadosCotizador() {
+    if (!this._cotizador?.overlay) return;
+    const overlay = this._cotizador.overlay;
+    const evaluacion = evaluarCotizador(this._cotizador.opciones);
+    overlay.querySelectorAll('.cot-row').forEach((rowEl) => {
+      const idx = Number(rowEl.dataset.index);
+      const res = evaluacion.resultados[idx];
+      const span = rowEl.querySelector('.cot-resultado');
+      const btn = rowEl.querySelector('.cot-usar');
+      const esMejor = !!res?.esMejor;
+      rowEl.classList.toggle('cot-best', esMejor);
+      if (res?.valida) {
+        span.textContent = `$${res.costo.toFixed(2)} / ${res.base}${esMejor ? ' · mejor' : ''}`;
+      } else {
+        span.textContent = '—';
+      }
+      if (btn) btn.disabled = !res?.valida || !!evaluacion.error;
+    });
+    const errEl = overlay.querySelector('.cot-error');
+    if (errEl) errEl.textContent = evaluacion.error || '';
+  }
+
+  _usarOpcionCotizador(idx) {
+    if (!this._cotizador) return;
+    const opcion = this._cotizador.opciones[idx];
+    if (!opcion) return;
+    const evaluacion = evaluarCotizador([opcion]);
+    if (evaluacion.error || evaluacion.mejorIndex === -1) return;
+    const producto = opcionCotizadorAProducto(opcion);
+    if (!producto) return;
+    const row = this._cotizador.row;
+    if (row) {
+      const uniEl = row.querySelector('.fz-prod-unidad');
+      const modoEl = row.querySelector('.fz-prod-modo');
+      const cantEl = row.querySelector('.fz-prod-cantidad');
+      const precEl = row.querySelector('.fz-prod-precio');
+      if (uniEl) uniEl.value = producto.unidad;
+      if (modoEl) modoEl.value = 'cantidad_precio';
+      if (cantEl) cantEl.value = producto.cantidad;
+      if (precEl) precEl.value = producto.precio_unitario;
+      this._recalcularFilaProducto(row);
+    }
+    this._cerrarCotizador();
   }
 
   render(data) {
@@ -117,7 +260,7 @@ export class ItemForm {
         <label>Productos</label>
         <div style="margin-bottom:6px;font-size:12px;color:var(--text-secondary);">Cada producto se guarda como gasto individual</div>
         <table class="fz-prod-table" id="f-prod-table">
-          <thead><tr><th>Producto</th><th>Cant.</th><th>P.U.</th><th></th></tr></thead>
+          <thead><tr><th>Producto</th><th>Unidad</th><th>Modo de captura</th><th>Cant.</th><th>P.U.</th><th>Total</th><th></th></tr></thead>
           <tbody></tbody>
         </table>
         <button class="btn btn-secondary" id="f-prod-add" style="font-size:12px;margin-top:4px;">+ Agregar producto</button>
@@ -296,16 +439,16 @@ export class ItemForm {
       if (e.target.id === 'f-prod-add') {
         const tbody = this.body.querySelector('#f-prod-table tbody');
         if (!tbody) return;
-        const tr = document.createElement('tr');
-        tr.className = 'fz-product-row';
-        tr.innerHTML = `
-          <td><input class="fz-prod-nombre" type="text" placeholder="Producto" style="width:100%;"></td>
-          <td><input class="fz-prod-cantidad" type="number" min="0.001" step="0.001" value="1" style="width:60px;"></td>
-          <td><input class="fz-prod-precio" type="number" step="0.01" min="0" value="0" style="width:90px;"></td>
-          <td><button class="btn btn-danger fz-prod-remove" style="padding:2px 8px;font-size:12px;">×</button></td>
-        `;
+        const tr = this._crearFilaProducto();
         tbody.appendChild(tr);
         tr.querySelector('.fz-prod-nombre').focus();
+        return;
+      }
+
+      const cotBtn = e.target.closest('.fz-prod-cotizador');
+      if (cotBtn) {
+        const row = cotBtn.closest('.fz-product-row');
+        if (row) this._abrirCotizador(row);
         return;
       }
 
@@ -315,6 +458,66 @@ export class ItemForm {
         if (row) row.remove();
       }
     });
+
+    this.body.addEventListener('input', (e) => this._onProductoInput(e));
+    this.body.addEventListener('change', (e) => this._onProductoInput(e));
+  }
+
+  _crearFilaProducto() {
+    const tr = document.createElement('tr');
+    tr.className = 'fz-product-row';
+    tr.innerHTML = `
+      <td><input class="fz-prod-nombre" type="text" placeholder="Producto" style="width:100%;"></td>
+      <td><select class="fz-prod-unidad" title="Unidad de medida">
+        <option value="">—</option>
+        ${UNIDADES_MEDIDA.map(u => `<option value="${u}">${u}</option>`).join('')}
+      </select></td>
+      <td><select class="fz-prod-modo" title="Modo de captura">
+        ${MODOS_CAPTURA.map(m => `<option value="${m.id}">${m.label}</option>`).join('')}
+      </select></td>
+      <td><input class="fz-prod-cantidad" type="number" min="0.001" step="0.001" value="1" style="width:70px;"></td>
+      <td><input class="fz-prod-precio" type="number" step="0.01" min="0" value="0" style="width:80px;"></td>
+      <td><input class="fz-prod-total" type="number" step="0.01" min="0" value="0" style="width:80px;" readonly></td>
+      <td style="white-space:nowrap;">
+        <button type="button" class="btn btn-secondary fz-prod-cotizador" style="padding:2px 8px;font-size:12px;">Cotizador</button>
+        <button type="button" class="btn btn-danger fz-prod-remove" style="padding:2px 8px;font-size:12px;">×</button>
+      </td>
+    `;
+    this._recalcularFilaProducto(tr);
+    return tr;
+  }
+
+  _onProductoInput(e) {
+    const target = e.target;
+    if (!target) return;
+    if (target.matches('.fz-prod-modo, .fz-prod-cantidad, .fz-prod-precio, .fz-prod-total')) {
+      const row = target.closest('.fz-product-row');
+      if (row) this._recalcularFilaProducto(row);
+    }
+  }
+
+  _recalcularFilaProducto(row) {
+    const cantEl = row.querySelector('.fz-prod-cantidad');
+    const precEl = row.querySelector('.fz-prod-precio');
+    const totEl = row.querySelector('.fz-prod-total');
+    const modoEl = row.querySelector('.fz-prod-modo');
+    if (!cantEl || !precEl || !totEl || !modoEl) return;
+    const modo = modoEl.value || 'cantidad_precio';
+    cantEl.readOnly = modo === 'total_precio';
+    precEl.readOnly = modo === 'cantidad_total';
+    totEl.readOnly = modo === 'cantidad_precio';
+    const derivado = derivarProductoGasto(modo, {
+      cantidad: cantEl.value,
+      precio_unitario: precEl.value,
+      total: totEl.value,
+    });
+    if (modo === 'cantidad_precio' && Number.isFinite(derivado.total)) {
+      totEl.value = derivado.total;
+    } else if (modo === 'cantidad_total' && Number.isFinite(derivado.precio_unitario)) {
+      precEl.value = derivado.precio_unitario;
+    } else if (modo === 'total_precio' && Number.isFinite(derivado.cantidad)) {
+      cantEl.value = derivado.cantidad;
+    }
   }
 
   bindTagInput() {
@@ -374,10 +577,28 @@ export class ItemForm {
     if (type === 'gasto') {
       this.body.querySelectorAll('.fz-product-row').forEach(row => {
         const nombre = row.querySelector('.fz-prod-nombre')?.value.trim();
-        const cantidad = parseFloat(row.querySelector('.fz-prod-cantidad')?.value) || 1;
-        const precio = parseFloat(row.querySelector('.fz-prod-precio')?.value) || 0;
+        const unidad = row.querySelector('.fz-prod-unidad')?.value || null;
+        const modo = row.querySelector('.fz-prod-modo')?.value || 'cantidad_precio';
+        let cantidad = parseFloat(row.querySelector('.fz-prod-cantidad')?.value);
+        if (!Number.isFinite(cantidad) || cantidad <= 0) cantidad = 1;
+        let precio = parseFloat(row.querySelector('.fz-prod-precio')?.value);
+        if (!Number.isFinite(precio) || precio < 0) precio = 0;
+        let total = parseFloat(row.querySelector('.fz-prod-total')?.value);
+        if (!Number.isFinite(total) || total < 0) total = 0;
+        const derivado = derivarProductoGasto(modo, { cantidad, precio_unitario: precio, total });
+        if (modo === 'cantidad_precio') {
+          total = Number.isFinite(derivado.total) ? derivado.total : redondear(cantidad * precio);
+        } else if (modo === 'cantidad_total') {
+          precio = Number.isFinite(derivado.precio_unitario) ? derivado.precio_unitario : 0;
+          total = redondear(total);
+        } else {
+          cantidad = Number.isFinite(derivado.cantidad) && derivado.cantidad > 0 ? derivado.cantidad : cantidad;
+          total = redondear(total);
+        }
         if (nombre) {
-          childrenData.push({ nombre, cantidad, precio_unitario: precio });
+          childrenData.push(unidad
+            ? { nombre, cantidad, precio_unitario: precio, unidad, total }
+            : { nombre, cantidad, precio_unitario: precio, unidad: null, total: null });
         }
       });
     }
@@ -386,7 +607,7 @@ export class ItemForm {
       ? parseFloat(this.body.querySelector('#f-monto').value) || 0
       : 0;
     const monto = (type === 'gasto' && childrenData.length > 0)
-      ? childrenData.reduce((s, p) => s + (p.cantidad * p.precio_unitario), 0)
+      ? redondear(childrenData.reduce((s, p) => s + (p.unidad && p.total !== null ? p.total : (p.cantidad * p.precio_unitario)), 0))
       : montoUser;
 
     const esNuevaSuscripcion = type === 'suscripcion' && !this.currentId;
@@ -449,9 +670,11 @@ export class ItemForm {
           type: 'gasto',
           title: c.nombre,
           content: '',
-          monto: c.cantidad * c.precio_unitario,
+          monto: c.unidad && c.total !== null ? c.total : redondear(c.cantidad * c.precio_unitario),
           cantidad: c.cantidad,
           precio_unitario: c.precio_unitario,
+          unidad: c.unidad,
+          total: c.total,
           parent_id: parent.id,
           fecha_inicio: parent.fecha_inicio,
           fecha_fin: parent.estado === 'pagado' ? '' : parent.fecha_fin,

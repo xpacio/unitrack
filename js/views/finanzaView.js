@@ -3,7 +3,7 @@ import { capturarRecibo, actualizarMuestraOcr } from '../components/ocrGasto.js'
 import { contar as contarRecibosPendientes, trabajosEnProceso } from '../ocrQueue.js';
 
 const TIPOS_OCR = ['oxxo', 'supermercado', 'gasolina', 'luz', 'restaurante', 'farmacia', 'otro'];
-import { todayLocalStr, parseLocalDate, esc, escAttr, renderMarkdown, importeGasto, propioGasto, hijosGasto, montoGastoArbol, esGastoPagado, esElementoArchivado, getTaskStateIcon, getTypeIcon, calcularMetricasInversion } from '../helpers.js';
+import { todayLocalStr, parseLocalDate, esc, escAttr, renderMarkdown, importeGasto, propioGasto, hijosGasto, montoGastoArbol, esGastoPagado, esElementoArchivado, getTaskStateIcon, getTypeIcon, calcularMetricasInversion, formatearProductoGasto, redondear } from '../helpers.js';
 
 export class FinanzaView {
   constructor(store, form, onTagClick) {
@@ -314,12 +314,14 @@ export class FinanzaView {
     const prefix = indent ? `<span style="color:var(--text-muted);margin-right:6px;">↳</span>` : '';
     const marginLeft = indent ? 'margin-left:24px;' : '';
     const paidIcon = pagado ? `<span class="fz-paid-icon" title="Pagado">${getTaskStateIcon('pagado')}</span>` : '';
+    const expresion = formatearProductoGasto(item);
     return `
       <div class="fz-row ${pagado ? 'pagado' : ''}" data-id="${item.id}" style="${marginLeft}">
         <div class="fz-row-body" data-id="${item.id}" style="cursor:pointer;flex:1;">
           <div class="fz-row-title">${prefix}${paidIcon}${esc(item.title)}</div>
           <div class="fz-row-meta">
             <span class="fz-row-amount">$${this.fmt(this._monto(item))}</span>
+            ${expresion ? `<span class="fz-row-date">${esc(expresion)}</span>` : ''}
             <span class="fz-row-date">${item.fecha_inicio ? parseLocalDate(item.fecha_inicio).toLocaleDateString('es', { day: 'numeric', month: 'short' }) : '—'}</span>
             ${pagado ? '<span class="fz-badge pagado">Pagado</span>' : ''}
             ${tags}
@@ -729,6 +731,7 @@ export class FinanzaView {
       item.fecha_fin = item.estado === 'pagado' ? '' : (document.getElementById('fz-edit-ff')?.value || '');
       item.cantidad = parseFloat(document.getElementById('fz-edit-cantidad')?.value) || 1;
       item.precio_unitario = parseFloat(document.getElementById('fz-edit-pu')?.value) || 0;
+      if (item.unidad) item.total = redondear(item.cantidad * item.precio_unitario);
       // Con productos el monto es derivado; sin productos vale el capturado a mano.
       item.monto = this._monto(item);
     }
@@ -809,6 +812,13 @@ export class FinanzaView {
         <table class="fz-prod-table">
           <thead><tr><th>Producto</th><th>Cant.</th><th>P.U.</th><th>Subtotal</th></tr></thead>
           <tbody>${kids.map(k => {
+            const expresion = formatearProductoGasto(k);
+            if (expresion) {
+              return `<tr>
+                <td>${esc(k.title)}</td>
+                <td colspan="3" style="text-align:right;font-weight:600;">${esc(expresion)}</td>
+              </tr>`;
+            }
             const subtotal = importeGasto(k);
             return `<tr>
               <td>${esc(k.title)}</td>

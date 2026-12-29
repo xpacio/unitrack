@@ -25,6 +25,8 @@ export function createItem(data = {}) {
     acumulado: data.acumulado ?? 0,
     cantidad: data.cantidad ?? 1,
     precio_unitario: data.precio_unitario ?? 0,
+    unidad: data.unidad ?? null,
+    total: data.total ?? null,
     created: Date.now(),
     updated: Date.now(),
   };

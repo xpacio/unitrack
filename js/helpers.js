@@ -129,10 +129,133 @@ export function redondear(n) {
   return Math.round((n + Number.EPSILON) * 100) / 100;
 }
 
+export function redondear3(n) {
+  return Math.round((n + Number.EPSILON) * 1000) / 1000;
+}
+
+// Unidades de medida para productos gasto y cotizador.
+export const UNIDADES_MEDIDA = ['kg', 'g', 'L', 'ml', 'pza'];
+export const MODOS_CAPTURA = [
+  { id: 'cantidad_precio', label: 'Cantidad + precio unitario' },
+  { id: 'cantidad_total', label: 'Cantidad + total' },
+  { id: 'total_precio', label: 'Total + precio unitario' },
+];
+const _INFO_UNIDAD = {
+  kg: { dimension: 'peso', base: 'kg', factor: 1 },
+  g: { dimension: 'peso', base: 'kg', factor: 0.001 },
+  L: { dimension: 'volumen', base: 'L', factor: 1 },
+  ml: { dimension: 'volumen', base: 'L', factor: 0.001 },
+  pza: { dimension: 'pieza', base: 'pza', factor: 1 },
+};
+
+function _numero(v) {
+  if (v === '' || v === null || v === undefined) return NaN;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : NaN;
+}
+
+export function infoUnidad(unidad) {
+  return _INFO_UNIDAD[unidad] || null;
+}
+
+// Calcula el tercer valor según el modo de captura. cantidad a 3 decimales,
+// precio_unitario y total a 2. Devuelve los tres valores sin mutar la entrada.
+export function derivarProductoGasto(modo, valores = {}) {
+  const cantidad = _numero(valores.cantidad);
+  const precio = _numero(valores.precio_unitario);
+  const total = _numero(valores.total);
+  const out = { cantidad, precio_unitario: precio, total };
+  if (modo === 'cantidad_precio') {
+    if (Number.isFinite(cantidad) && Number.isFinite(precio)) out.total = redondear(cantidad * precio);
+  } else if (modo === 'cantidad_total') {
+    if (Number.isFinite(cantidad) && cantidad > 0 && Number.isFinite(total)) out.precio_unitario = redondear(total / cantidad);
+  } else if (modo === 'total_precio') {
+    if (Number.isFinite(precio) && precio > 0 && Number.isFinite(total)) out.cantidad = redondear3(total / precio);
+  }
+  return out;
+}
+
+// Costo por unidad base: $/kg (kg y g), $/L (L y ml) o $/pza.
+export function costoUnidadBase(precio, cantidad, unidad) {
+  const info = infoUnidad(unidad);
+  const p = _numero(precio);
+  const c = _numero(cantidad);
+  if (!info || !Number.isFinite(p) || !Number.isFinite(c) || p <= 0 || c <= 0) return null;
+  return { dimension: info.dimension, base: info.base, costo: p / (c * info.factor) };
+}
+
+// Evalúa opciones del cotizador. Si hay dimensiones mezcladas devuelve error y
+// ninguna opción se marca como mejor.
+export function evaluarCotizador(opciones = []) {
+  const resultados = opciones.map(o => {
+    const r = costoUnidadBase(o?.precio, o?.cantidad, o?.unidad);
+    return r ? { ...r, valida: true } : { valida: false };
+  });
+  const validas = resultados.map((r, i) => ({ r, i })).filter(x => x.r.valida);
+  if (validas.length === 0) {
+    return { resultados, mejorIndex: -1, base: null, error: null };
+  }
+  const dimensiones = new Set(validas.map(x => x.r.dimension));
+  if (dimensiones.size > 1) {
+    return {
+      resultados: resultados.map(r => r.valida ? { ...r, esMejor: false } : r),
+      mejorIndex: -1,
+      base: null,
+      error: 'Todas las opciones deben ser de la misma dimensión (peso, volumen o pieza).',
+    };
+  }
+  let mejorIndex = -1;
+  let mejorCosto = Infinity;
+  for (const { r, i } of validas) {
+    if (r.costo < mejorCosto) {
+      mejorCosto = r.costo;
+      mejorIndex = i;
+    }
+  }
+  return {
+    resultados: resultados.map((r, i) => r.valida ? { ...r, esMejor: i === mejorIndex } : r),
+    mejorIndex,
+    base: validas[0].r.base,
+    error: null,
+  };
+}
+
+// Traslada una opción del cotizador al producto en modo cantidad + precio
+// unitario: unidad mayor (kg/L/pza), cantidad equivalente a la presentación
+// original y precio por unidad base.
+export function opcionCotizadorAProducto(opcion) {
+  const info = infoUnidad(opcion?.unidad);
+  const costo = costoUnidadBase(opcion?.precio, opcion?.cantidad, opcion?.unidad);
+  if (!info || !costo) return null;
+  const cantidadBase = _numero(opcion.cantidad) * info.factor;
+  return {
+    unidad: info.base,
+    cantidad: redondear3(cantidadBase),
+    precio_unitario: redondear(costo.costo),
+  };
+}
+
+// Texto de un producto gasto con unidad: "0.3 kg × $10.00 = $3.00".
+export function formatearProductoGasto(item) {
+  if (!item || !infoUnidad(item.unidad)) return null;
+  const cantidad = _numero(item.cantidad);
+  const precio = _numero(item.precio_unitario);
+  const cant = Number.isFinite(cantidad) ? cantidad : 0;
+  const pu = Number.isFinite(precio) ? precio : 0;
+  const totalGuardado = _numero(item.total);
+  const total = Number.isFinite(totalGuardado) ? totalGuardado : redondear(cant * pu);
+  const cantTxt = Number(cant.toFixed(3));
+  return `${cantTxt} ${item.unidad} × $${pu.toFixed(2)} = $${total.toFixed(2)}`;
+}
+
 // Aporte propio de un gasto (sin hijos): cantidad × precio unitario.
 // No cae al monto guardado: un padre con productos no debe sumar su agregado viejo.
 export function propioGasto(item) {
   if (!item) return 0;
+  if (item.unidad && item.total !== null && item.total !== undefined && item.total !== '') {
+    const total = Number(item.total);
+    if (Number.isFinite(total)) return redondear(total);
+  }
   return redondear((item.cantidad ?? 1) * (item.precio_unitario || 0));
 }
 

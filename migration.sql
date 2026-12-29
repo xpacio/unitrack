@@ -86,3 +86,7 @@ CREATE TABLE IF NOT EXISTS ocr_trabajos (
 
 CREATE INDEX IF NOT EXISTS idx_ocr_trabajos_estado_created ON ocr_trabajos(estado, created);
 CREATE INDEX IF NOT EXISTS idx_ocr_trabajos_user_estado ON ocr_trabajos(user_id, estado);
+
+-- Unidad de medida y total capturado para productos gasto (opcionales; NULL conserva el comportamiento previo).
+ALTER TABLE items_finanza ADD COLUMN IF NOT EXISTS unidad VARCHAR(8) NULL;
+ALTER TABLE items_finanza ADD COLUMN IF NOT EXISTS total NUMERIC(12,2) NULL;

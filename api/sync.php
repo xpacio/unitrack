@@ -1,4 +1,5 @@
 <?php
+declare(strict_types=1);
 require __DIR__ . '/db.php';
 
 if (!isset($_SESSION['user_id'])) {
@@ -12,6 +13,7 @@ $userId = $_SESSION['user_id'];
 const VALID_TYPES = ['task', 'note', 'event', 'carpeta', 'suscripcion', 'gasto', 'ahorro', 'inversion', 'inversion_movimiento', 'inversion_valoracion'];
 const VALID_PRIORITIES = [1, 2, 3];
 const VALID_ESTADOS = ['pendiente', 'en_curso', 'completada', 'activa', 'pausada', 'cancelada', 'pagado', 'aporte', 'retiro', ''];
+const VALID_UNIDADES = ['kg', 'g', 'L', 'ml', 'pza'];
 
 function validateItem(array $item): ?string {
   if (empty($item['id']) || !is_string($item['id'])) return 'id inválido';
@@ -29,6 +31,15 @@ function validateItem(array $item): ?string {
     }
   }
   if (isset($item['precio_unitario']) && !is_numeric($item['precio_unitario'])) return 'precio_unitario debe ser numérico';
+  if (array_key_exists('unidad', $item) && $item['unidad'] !== null) {
+    if (!is_string($item['unidad']) || !in_array($item['unidad'], VALID_UNIDADES, true)) return 'unidad inválida';
+  }
+  if (array_key_exists('total', $item) && $item['total'] !== null) {
+    $total = is_numeric($item['total']) ? (float) $item['total'] : NAN;
+    if (!is_finite($total) || $total < 0 || $total > 9999999999.99 || abs(round($total, 2) - $total) > 1e-9) {
+      return 'total debe ser numérico, mayor o igual a 0, máximo 2 decimales y menor a 10000000000';
+    }
+  }
   return null;
 }
 
@@ -68,15 +79,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     updated = EXCLUDED.updated
                   WHERE items.updated < EXCLUDED.updated AND items.user_id = :user_id2";
 
-    $fiInsertSql = "INSERT INTO items_finanza (id, monto, periodicidad, meta, acumulado, cantidad, precio_unitario)
-                    VALUES (:id, :monto, :periodicidad, :meta, :acumulado, :cantidad, :precio_unitario)
+    $fiInsertSql = "INSERT INTO items_finanza (id, monto, periodicidad, meta, acumulado, cantidad, precio_unitario, unidad, total)
+                    VALUES (:id, :monto, :periodicidad, :meta, :acumulado, :cantidad, :precio_unitario, :unidad, :total)
                     ON CONFLICT (id) DO UPDATE SET
                       monto = EXCLUDED.monto,
                       periodicidad = EXCLUDED.periodicidad,
                       meta = EXCLUDED.meta,
                       acumulado = EXCLUDED.acumulado,
                       cantidad = EXCLUDED.cantidad,
-                      precio_unitario = EXCLUDED.precio_unitario";
+                      precio_unitario = EXCLUDED.precio_unitario,
+                      unidad = EXCLUDED.unidad,
+                      total = EXCLUDED.total";
 
     $deleteSql = "DELETE FROM items WHERE id = :id AND user_id = :user_id";
     $ownerSql = "SELECT 1 FROM items WHERE id = :id AND user_id = :user_id";
@@ -131,6 +144,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
               'acumulado' => $item['acumulado'] ?? 0,
               'cantidad' => $item['cantidad'] ?? 1,
               'precio_unitario' => $item['precio_unitario'] ?? 0,
+              'unidad' => $item['unidad'] ?? null,
+              'total' => $item['total'] ?? null,
             ]);
           }
         }
@@ -146,7 +161,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   }
 
   try {
-    $stmt = $pdo->prepare("SELECT i.*, f.monto as fi_monto, f.periodicidad as fi_periodicidad, f.meta as fi_meta, f.acumulado as fi_acumulado, f.cantidad as fi_cantidad, f.precio_unitario as fi_precio_unitario FROM items i LEFT JOIN items_finanza f ON i.id = f.id WHERE i.updated > :lastSync AND i.user_id = :user_id ORDER BY i.updated ASC");
+    $stmt = $pdo->prepare("SELECT i.*, f.monto as fi_monto, f.periodicidad as fi_periodicidad, f.meta as fi_meta, f.acumulado as fi_acumulado, f.cantidad as fi_cantidad, f.precio_unitario as fi_precio_unitario, f.unidad as fi_unidad, f.total as fi_total FROM items i LEFT JOIN items_finanza f ON i.id = f.id WHERE i.updated > :lastSync AND i.user_id = :user_id ORDER BY i.updated ASC");
     $stmt->execute(['lastSync' => $lastSync, 'user_id' => $userId]);
     $rows = $stmt->fetchAll();
     $changes = array_map('formatItem', $rows);
@@ -161,7 +176,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 if ($_SERVER['REQUEST_METHOD'] === 'GET') {
   try {
-    $stmt = $pdo->prepare("SELECT i.*, f.monto as fi_monto, f.periodicidad as fi_periodicidad, f.meta as fi_meta, f.acumulado as fi_acumulado, f.cantidad as fi_cantidad, f.precio_unitario as fi_precio_unitario FROM items i LEFT JOIN items_finanza f ON i.id = f.id WHERE i.user_id = :user_id ORDER BY i.updated DESC");
+    $stmt = $pdo->prepare("SELECT i.*, f.monto as fi_monto, f.periodicidad as fi_periodicidad, f.meta as fi_meta, f.acumulado as fi_acumulado, f.cantidad as fi_cantidad, f.precio_unitario as fi_precio_unitario, f.unidad as fi_unidad, f.total as fi_total FROM items i LEFT JOIN items_finanza f ON i.id = f.id WHERE i.user_id = :user_id ORDER BY i.updated DESC");
     $stmt->execute(['user_id' => $userId]);
     $rows = $stmt->fetchAll();
     $items = array_map('formatItem', $rows);
@@ -211,6 +226,8 @@ function formatItem($row) {
     'acumulado' => $acumulado,
     'cantidad' => $row['fi_cantidad'] !== null ? (float) $row['fi_cantidad'] : 1,
     'precio_unitario' => $row['fi_precio_unitario'] !== null ? (float) $row['fi_precio_unitario'] : 0,
+    'unidad' => $row['fi_unidad'] ?? null,
+    'total' => ($row['fi_total'] ?? null) !== null ? (float) $row['fi_total'] : null,
     'created' => (int) $row['created'],
     'updated' => (int) $row['updated'],
   ];
