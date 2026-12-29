@@ -288,7 +288,25 @@
   transition: all var(--transition);
 }
 
+.fz-row[hidden] { display: none; }
 .fz-row:hover { box-shadow: 0 2px 6px rgba(0,0,0,0.08); }
+.fz-colapso-btn {
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 2px 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border-radius: 4px;
+}
+.fz-colapso-btn:hover { background: var(--surface-hover); color: var(--text); }
+.fz-colapso-chevron { display: inline-block; font-size: 12px; line-height: 1; transition: transform var(--transition); }
+.fz-colapso-btn[aria-expanded="false"] .fz-colapso-chevron { transform: rotate(-90deg); }
+.fz-colapso-count { color: var(--text-muted); }
+.fz-colapso-count[hidden] { display: none; }
 .fz-row.vencida { border-left: 3px solid var(--danger); }
 .fz-row.pagado { opacity: 0.7; }
 .fz-row.pagado .fz-row-title { text-decoration: line-through; }

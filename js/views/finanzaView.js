@@ -3,6 +3,7 @@ import { capturarRecibo, actualizarMuestraOcr } from '../components/ocrGasto.js'
 import { contar as contarRecibosPendientes, trabajosEnProceso } from '../ocrQueue.js';
 
 const TIPOS_OCR = ['oxxo', 'supermercado', 'gasolina', 'luz', 'restaurante', 'farmacia', 'otro'];
+const COLAPSADOS_KEY = 'unitrack_finanzas_colapsados';
 import { todayLocalStr, parseLocalDate, esc, escAttr, renderMarkdown, importeGasto, propioGasto, hijosGasto, montoGastoArbol, esGastoPagado, esElementoArchivado, getTaskStateIcon, getTypeIcon, calcularMetricasInversion, formatearProductoGasto, redondear } from '../helpers.js';
 
 export class FinanzaView {
@@ -138,6 +139,47 @@ export class FinanzaView {
   // Hijos gasto directos de un ítem (los productos de un gasto compuesto).
   _hijosGasto(id) {
     return hijosGasto(this.store, id);
+  }
+
+  _cargarColapsados() {
+    try {
+      const raw = localStorage.getItem(COLAPSADOS_KEY);
+      const arr = raw ? JSON.parse(raw) : [];
+      return new Set(Array.isArray(arr) ? arr.filter(id => typeof id === 'string') : []);
+    } catch {
+      return new Set();
+    }
+  }
+
+  _guardarColapsados(set) {
+    try {
+      localStorage.setItem(COLAPSADOS_KEY, JSON.stringify([...set]));
+    } catch {}
+  }
+
+  _aplicarColapso(id, colapsado) {
+    for (const row of this.container.querySelectorAll('.fz-row[data-parent-id]')) {
+      if (row.dataset.parentId === id) row.hidden = colapsado;
+    }
+    for (const btn of this.container.querySelectorAll('[data-fz-colapso-toggle]')) {
+      if (btn.dataset.id !== id) continue;
+      const kids = Number(btn.dataset.kids) || 0;
+      const plural = kids === 1 ? 'producto' : 'productos';
+      btn.setAttribute('aria-expanded', String(!colapsado));
+      btn.setAttribute('aria-label', `${colapsado ? 'Expandir' : 'Colapsar'} ${kids} ${plural}`);
+      btn.title = `${colapsado ? 'Expandir' : 'Colapsar'} ${kids} ${plural}`;
+      const count = btn.closest('.fz-row')?.querySelector('.fz-colapso-count');
+      if (count) count.hidden = !colapsado;
+    }
+  }
+
+  _toggleColapso(id) {
+    const colapsados = this._cargarColapsados();
+    const colapsado = !colapsados.has(id);
+    if (colapsado) colapsados.add(id);
+    else colapsados.delete(id);
+    this._guardarColapsados(colapsados);
+    this._aplicarColapso(id, colapsado);
   }
 
   // Monto visible de un gasto: lista, detalle y totales usan esta misma cifra.
@@ -289,16 +331,29 @@ export class FinanzaView {
       kids.sort((a, b) => (b.fecha_inicio || '').localeCompare(a.fecha_inicio || ''));
     }
 
+    // Estado de colapso por gasto padre; descarta ids huérfanos (gastos borrados
+    // o que ya no son padre de productos).
+    const colapsados = this._cargarColapsados();
+    let depurado = false;
+    for (const id of [...colapsados]) {
+      if (!childrenByParent.has(id)) {
+        colapsados.delete(id);
+        depurado = true;
+      }
+    }
+    if (depurado) this._guardarColapsados(colapsados);
+
     let html = `<div class="fz-section"><h3 class="fz-section-title">Gastos recientes (${roots.length})</h3><div class="fz-list">`;
     let count = 0;
     for (const root of roots) {
       if (count >= 20) break;
-      html += this._gastoRow(root, false);
-      count++;
       const kids = childrenByParent.get(root.id) || [];
+      const colapsado = colapsados.has(root.id);
+      html += this._gastoRow(root, false, kids.length, null, colapsado);
+      count++;
       for (const kid of kids) {
         if (count >= 20) break;
-        html += this._gastoRow(kid, true);
+        html += this._gastoRow(kid, true, 0, root.id, colapsado);
         count++;
       }
     }
@@ -306,7 +361,7 @@ export class FinanzaView {
     return html;
   }
 
-  _gastoRow(item, indent) {
+  _gastoRow(item, indent, kidsCount = 0, parentId = null, colapsado = false) {
     const pagado = esGastoPagado(this.store, item);
     const tags = item.tags?.length
       ? item.tags.map(t => `<span class="fz-tag tag-clickable" data-tag="${esc(t)}">${esc(t)}</span>`).join('')
@@ -315,14 +370,25 @@ export class FinanzaView {
     const marginLeft = indent ? 'margin-left:24px;' : '';
     const paidIcon = pagado ? `<span class="fz-paid-icon" title="Pagado">${getTaskStateIcon('pagado')}</span>` : '';
     const expresion = formatearProductoGasto(item);
+    const plural = kidsCount === 1 ? 'producto' : 'productos';
+    const toggle = kidsCount > 0 ? `
+        <button type="button" class="fz-colapso-btn" data-fz-colapso-toggle data-id="${escAttr(item.id)}" data-kids="${kidsCount}" aria-expanded="${!colapsado}" aria-label="${colapsado ? 'Expandir' : 'Colapsar'} ${kidsCount} ${plural}" title="${colapsado ? 'Expandir' : 'Colapsar'} ${kidsCount} ${plural}">
+          <span class="fz-colapso-chevron" aria-hidden="true">▾</span>
+        </button>` : '';
+    const countBadge = kidsCount > 0
+      ? `<span class="fz-row-date fz-colapso-count"${colapsado ? '' : ' hidden'}>${kidsCount} ${plural}</span>`
+      : '';
+    const parentAttr = parentId ? ` data-parent-id="${escAttr(parentId)}"` : '';
     return `
-      <div class="fz-row ${pagado ? 'pagado' : ''}" data-id="${item.id}" style="${marginLeft}">
+      <div class="fz-row ${pagado ? 'pagado' : ''}" data-id="${item.id}"${parentAttr} style="${marginLeft}"${parentId && colapsado ? ' hidden' : ''}>
+        ${toggle}
         <div class="fz-row-body" data-id="${item.id}" style="cursor:pointer;flex:1;">
           <div class="fz-row-title">${prefix}${paidIcon}${esc(item.title)}</div>
           <div class="fz-row-meta">
             <span class="fz-row-amount">$${this.fmt(this._monto(item))}</span>
             ${expresion ? `<span class="fz-row-date">${esc(expresion)}</span>` : ''}
             <span class="fz-row-date">${item.fecha_inicio ? parseLocalDate(item.fecha_inicio).toLocaleDateString('es', { day: 'numeric', month: 'short' }) : '—'}</span>
+            ${countBadge}
             ${pagado ? '<span class="fz-badge pagado">Pagado</span>' : ''}
             ${tags}
           </div>
@@ -395,6 +461,13 @@ export class FinanzaView {
       const accToggle = e.target.closest('[data-fz-acc-toggle]');
       if (accToggle) {
         this._toggleAccordion(accToggle.dataset.fzAccToggle);
+        return;
+      }
+
+      const colapsoToggle = e.target.closest('[data-fz-colapso-toggle]');
+      if (colapsoToggle) {
+        e.stopPropagation();
+        this._toggleColapso(colapsoToggle.dataset.id);
         return;
       }
 
