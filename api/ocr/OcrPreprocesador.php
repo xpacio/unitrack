@@ -5,7 +5,7 @@ declare(strict_types=1);
  * OcrPreprocesador — mejora la imagen antes del OCR usando GD.
  *
  * - Rota según la orientación EXIF (fotos de celular).
- * - Escala el lado mayor a ~1800 px.
+ * - Escala el lado mayor a ~2400 px.
  * - Convierte a gris y sube el contraste.
  *
  * Si GD no está disponible o algo falla, devuelve la ruta original:
@@ -13,7 +13,7 @@ declare(strict_types=1);
  */
 final class OcrPreprocesador
 {
-  private const LADO_OBJETIVO = 1800;
+  private const LADO_OBJETIVO = 2400;
   private const MAX_PIXELES = 40000000;
 
   /** Devuelve la ruta de la imagen procesada; si no se pudo, la original. */

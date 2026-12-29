@@ -29,7 +29,7 @@ final class OcrDetector
     ],
     'supermercado' => [
       'firmas' => [
-        ['/\b(?:SORIANA|WALMART|CHEDRAUI|LA\s+COMER|BODEGA\s+AURRERA|SUPERAMA|FRESKO|CASA\s+LEY)\b/iu', 6],
+        ['/\b(?:SORIANA|WALMART|chedr?a?u[ti]?|LA\s+COMER|BODEGA\s+AURRERA|SUPERAMA|FRESKO|CASA\s+LEY)\b/iu', 6],
         ['/\bsupermercado\b/iu', 4],
         ['/\b(?:abarrotes|carrito\s+de\s+compra|ticket\s+de\s+compra)\b/iu', 1],
       ],

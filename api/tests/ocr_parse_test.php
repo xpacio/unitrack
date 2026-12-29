@@ -126,7 +126,44 @@ foreach ($casos as $caso) {
   );
 }
 
-echo "\n2) Casos límite del detector y plantillas\n";
+echo "\n2) Caso Chedraui (OCR real con ruido)\n";
+
+$texto = (string) file_get_contents(__DIR__ . '/fixtures/ocr/chedraui.txt');
+$det = OcrDetector::detectar($texto);
+check('chedraui.txt → tipo supermercado', $det['tipo'] === 'supermercado', 'salió ' . $det['tipo']);
+check(
+  'chedraui.txt confianza razonable',
+  $det['confianza'] >= 0.5 && $det['confianza'] <= 1.0,
+  var_export($det['confianza'], true)
+);
+$campos = OcrPlantillas::extraer($texto, $det['tipo']);
+check(
+  'chedraui.txt importe 623.34 (coma decimal)',
+  $campos['importe'] !== null && abs($campos['importe'] - 623.34) < 0.001,
+  var_export($campos['importe'], true)
+);
+check(
+  'chedraui.txt comercio canónico CHEDRAUI',
+  $campos['comercio'] === 'CHEDRAUI',
+  var_export($campos['comercio'], true)
+);
+check(
+  'chedraui.txt rfc null: OCR trunca el RFC a "CH850701-RM1" (solo 2 letras iniciales); el patrón exige 3-4 letras para no dar falsos positivos',
+  $campos['rfc'] === null,
+  var_export($campos['rfc'], true)
+);
+check(
+  'chedraui.txt fecha null (solo se lee "/2026", incompleta; no se inventa)',
+  $campos['fecha'] === null,
+  var_export($campos['fecha'], true)
+);
+check(
+  'chedraui.txt hora 13:45',
+  $campos['hora'] === '13:45',
+  var_export($campos['hora'], true)
+);
+
+echo "\n3) Casos límite del detector y plantillas\n";
 
 $det = OcrDetector::detectar("texto sin marcas de recibo\nhola mundo\n");
 check('texto genérico → desconocido', $det['tipo'] === OcrDetector::DESCONOCIDO, $det['tipo']);

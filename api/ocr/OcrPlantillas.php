@@ -29,6 +29,35 @@ final class OcrPlantillas
     'farmacia' => ['/(?:^|\n)[ \t]*([^\n]*(?:FARMACIA|BENAVIDES|GUADALAJARA|SIMILARES)[^\n]*)/iu'],
   ];
 
+  /** Marcas conocidas por tipo: nombre canónico y patrón tolerante a ruido OCR. */
+  private const MARCAS = [
+    'supermercado' => [
+      ['CHEDRAUI', '/chedr?a?u[ti]?/iu'],
+      ['SORIANA', '/sor[ií]?ana/iu'],
+      ['WALMART', '/walm?art/iu'],
+      ['BODEGA AURRERA', '/bodega\s+aurr?era/iu'],
+      ['LA COMER', '/la\s+comer/iu'],
+      ['SUPERAMA', '/superama/iu'],
+      ['FRESKO', '/fresko/iu'],
+      ['CASA LEY', '/casa\s+ley/iu'],
+    ],
+    'oxxo' => [
+      ['OXXO', '/oxx?o/iu'],
+    ],
+    'gasolina' => [
+      ['PEMEX', '/pemex/iu'],
+    ],
+    'luz' => [
+      ['COMISIÓN FEDERAL DE ELECTRICIDAD', '/comisi[oó]n\s+federal\s+de\s+electricidad|\bcfe\b/iu'],
+    ],
+    'restaurante' => [],
+    'farmacia' => [
+      ['FARMACIAS GUADALAJARA', '/farmacias?\s+guadalajara/iu'],
+      ['BENAVIDES', '/benavides/iu'],
+      ['SIMILARES', '/similares/iu'],
+    ],
+  ];
+
   /**
    * Extrae los campos del texto OCR según el tipo detectado.
    *
@@ -59,19 +88,38 @@ final class OcrPlantillas
     if (preg_match($patron, $T, $m) !== 1) {
       return null;
     }
-    return (float) str_replace(',', '', $m[1]);
+    return self::numero($m[1]);
+  }
+
+  /** Convierte un monto OCR que puede usar coma o punto como decimal. */
+  private static function numero(string $s): float
+  {
+    $s = trim($s);
+    $coma = strrpos($s, ',');
+    $punto = strrpos($s, '.');
+    if ($coma !== false && ($punto === false || $coma > $punto)) {
+      $decimales = strlen($s) - $coma - 1;
+      if ($decimales >= 1 && $decimales <= 2) {
+        return (float) str_replace(['.', ','], ['', '.'], $s);
+      }
+    }
+    return (float) str_replace(',', '', $s);
   }
 
   private static function importe(string $T): ?float
   {
-    $etiquetado = '/\b(?:TOTAL(?:\s+A\s+PAGAR)?|IMPORTE\s+(?:A\s+PAGAR|TOTAL)|MONTO\s+TOTAL|GRAN\s+TOTAL)\s*:?\s*\$?\s*([\d][\d,]*(?:\.\d{1,2})?)/iu';
-    if (preg_match($etiquetado, $T, $m) === 1) {
-      return (float) str_replace(',', '', $m[1]);
+    $etiquetado = '/\b(?:TOTAL(?:\s+A\s+PAGAR)?(?:\s+M\.?N\.?)?|IMPORTE\s+(?:A\s+PAGAR|TOTAL)|MONTO\s+TOTAL|GRAN\s+TOTAL)\s*:?\s*\$?\s*(\d(?:[\d.,]*\d)?)/iu';
+    if (preg_match_all($etiquetado, $T, $mm)) {
+      $vals = array_map([self::class, 'numero'], $mm[1]);
+      return max($vals);
     }
-    if (preg_match_all('/\$\s*([\d][\d,]*(?:\.\d{2}))/u', $T, $mm)) {
+    if (preg_match_all('/\$\s*(\d(?:[\d.,]*\d)?)/u', $T, $mm)) {
       $max = null;
       foreach ($mm[1] as $valor) {
-        $n = (float) str_replace(',', '', $valor);
+        if (!preg_match('/(?:\.\d{2}|,\d{2})$/', $valor)) {
+          continue;
+        }
+        $n = self::numero($valor);
         if ($max === null || $n > $max) {
           $max = $n;
         }
@@ -127,8 +175,13 @@ final class OcrPlantillas
 
   private static function rfc(string $T): ?string
   {
-    if (preg_match('/\bRFC\s*:?\s*([A-Z&Ñ]{3,4}\d{6}[A-Z0-9]{3})\b/iu', $T, $m) === 1) {
-      return strtoupper($m[1]);
+    $patron = '[A-Z&Ñ]{3,4}\d{6}[- ]?[A-Z0-9]{3}';
+    if (preg_match('/\bRFC\s*:?\s*(' . $patron . ')\b/iu', $T, $m) === 1) {
+      $valor = strtoupper($m[1]);
+      return str_replace(' ', '-', $valor);
+    }
+    if (preg_match('/(?<![A-Z0-9])(' . $patron . ')(?![A-Z0-9])/iu', $T, $m) === 1) {
+      return str_replace(' ', '-', strtoupper($m[1]));
     }
     return null;
   }
@@ -155,15 +208,30 @@ final class OcrPlantillas
 
   private static function comercio(string $T, string $tipo): ?string
   {
+    $limpio = self::sinLineasUrl($T);
+
+    $marcas = self::MARCAS[$tipo] ?? [];
+    if ($tipo !== 'desconocido') {
+      $marca = self::marcaConocida($limpio, $marcas);
+      if ($marca !== null) {
+        return $marca;
+      }
+    } else {
+      $marca = self::marcaConocida($limpio, array_merge(...array_values(self::MARCAS)));
+      if ($marca !== null) {
+        return $marca;
+      }
+    }
+
     foreach (self::COMERCIO[$tipo] ?? [] as $patron) {
-      if (preg_match($patron, $T, $m) === 1) {
+      if (preg_match($patron, $limpio, $m) === 1) {
         $valor = self::limpiar($m[1]);
         if ($valor !== null) {
           return $valor;
         }
       }
     }
-    if (preg_match_all('/(?:^|\n)[ \t]*([^\n]{3,60})/u', $T, $mm)) {
+    if (preg_match_all('/(?:^|\n)[ \t]*([^\n]{3,60})/u', $limpio, $mm)) {
       foreach ($mm[1] as $linea) {
         $valor = self::limpiar($linea);
         if ($valor === null) {
@@ -176,6 +244,28 @@ final class OcrPlantillas
       }
     }
     return null;
+  }
+
+  /** @param array<int, array{0: string, 1: string}> $marcas */
+  private static function marcaConocida(string $T, array $marcas): ?string
+  {
+    foreach ($marcas as [$nombre, $patron]) {
+      if (preg_match($patron, $T) === 1) {
+        return $nombre;
+      }
+    }
+    return null;
+  }
+
+  /** Quita líneas con URL para que no contaminen la detección de comercio. */
+  private static function sinLineasUrl(string $T): string
+  {
+    $lineas = preg_split('/\n/', $T) ?: [];
+    $lineas = array_filter(
+      $lineas,
+      static fn (string $l): bool => preg_match('/(?:www|http|\.com|\.mx)/iu', $l) !== 1
+    );
+    return implode("\n", $lineas);
   }
 
   /** Normaliza un nombre: espacios, sufijos legales y longitud. */

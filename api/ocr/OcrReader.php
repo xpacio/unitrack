@@ -14,7 +14,7 @@ require_once __DIR__ . '/OcrPlantillas.php';
  *
  * Los binarios corren como subproceso con argv (nunca por shell), con timeout
  * y sobre temporales propios: el archivo viene de afuera y no se confía en él.
- * Antes del OCR la imagen se rota por EXIF, escala a ~1800 px y pasa a gris.
+ * Antes del OCR la imagen se rota por EXIF, escala a ~2400 px y pasa a gris.
  * Devuelve tipo, confianza y los campos de un recibo de gasto (sin datos
  * bancarios: no hay CLABE, cuentas ni catálogo de bancos).
  */
