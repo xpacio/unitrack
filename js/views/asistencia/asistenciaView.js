@@ -159,7 +159,7 @@ export class AsistenciaView {
   _listaMeses() {
     const hoy = new Date();
     const out = [];
-    for (let i = 5; i >= 0; i--) {
+    for (let i = 11; i >= 0; i--) {
       const d = new Date(hoy.getFullYear(), hoy.getMonth() - i, 1);
       out.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
     }
@@ -410,6 +410,7 @@ export class AsistenciaView {
 
   _bloques() {
     const bloques = [];
+    const selFecha = `${this._claveMes(this.mesIdx)}-${String(this.diaSel).padStart(2, '0')}`;
     for (const key of this._mesesDelRango()) {
       const [y, m] = key.split('-').map(Number);
       const totalDias = new Date(y, m, 0).getDate();
@@ -421,6 +422,7 @@ export class AsistenciaView {
         const corte = desfaseCorte(d);
         const clases = ['as-block', this.rango === 'year' ? 'as-block-sm' : '', `as-block-${dia.status}`];
         if (corte && dia.status !== 'nodata') clases.push('as-block-cutoff');
+        if (fecha === selFecha) clases.push('as-block-selected');
         bloques.push(`<button type="button" class="${clases.filter(Boolean).join(' ')}" data-as-fecha="${fecha}" aria-label="${esc(`${d} ${MESES_CORTOS[m - 1]}: ${META[dia.status]}`)}" title="${esc(`${d} ${MESES_CORTOS[m - 1]} · ${META[dia.status]}`)}"></button>`);
       }
     }

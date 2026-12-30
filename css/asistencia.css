@@ -138,7 +138,7 @@
 .as-off { background: var(--surface-hover); color: var(--text-secondary); }
 .as-nodata { background: var(--border-light); color: var(--text-muted); }
 .as-cutoff { outline: 2px solid var(--warning); outline-offset: 1px; }
-.as-selected { outline: 2px solid var(--primary); outline-offset: 2px; }
+.as-selected { outline: 2px solid var(--primary); outline-offset: 2px; font-size: 16px; font-weight: 700; }
 
 .as-detail {
   background: var(--surface-hover);
@@ -278,3 +278,4 @@
   color: var(--text);
 }
 .as-login-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.as-block-selected { outline: 2px solid var(--text); outline-offset: 1px; z-index: 1; }
