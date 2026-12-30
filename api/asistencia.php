@@ -49,41 +49,60 @@ if (!preg_match('/^\d{4}-\d{2}$/', $mes)) {
 $inicio = $mes . '-01';
 $fin = date('Y-m-t', strtotime($inicio));
 
-$ch = curl_init('https://gth.camposreyeros.com/sigth/php/controlador.php');
-$cookie = tempnam(sys_get_temp_dir(), 'gth_');
-curl_setopt_array($ch, [
-  CURLOPT_RETURNTRANSFER => true,
-  CURLOPT_POST => true,
-  CURLOPT_COOKIEJAR => $cookie,
-  CURLOPT_COOKIEFILE => $cookie,
-  CURLOPT_CONNECTTIMEOUT => 10,
-  CURLOPT_TIMEOUT => 30,
-  CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'X-Requested-With: XMLHttpRequest'],
-]);
+$url = 'https://gth.camposreyeros.com/sigth/php/controlador.php';
+$cookie = '';
 
 /**
  * @param array<string, mixed> $valores
+ * @return array{0:int,1:string,2:string} status, cuerpo, cookie
  */
-function gthPost(CurlHandle $ch, array $valores): string
+function gthPost(string $url, string $cookie, array $valores): array
 {
-  curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode(['Valores' => $valores]));
-  $resp = curl_exec($ch);
+  $body = json_encode(['Valores' => $valores], JSON_UNESCAPED_UNICODE);
+  $cabeceras = "Content-Type: application/json\r\nX-Requested-With: XMLHttpRequest\r\nConnection: close\r\n";
+  if ($cookie !== '') {
+    $cabeceras = "Cookie: $cookie\r\n" . $cabeceras;
+  }
+  $ctx = stream_context_create([
+    'http' => [
+      'method' => 'POST',
+      'header' => $cabeceras,
+      'content' => $body,
+      'timeout' => 30,
+      'ignore_errors' => true,
+      'follow_location' => 0,
+    ],
+    'ssl' => ['verify_peer' => true, 'verify_peer_name' => true],
+  ]);
+  $resp = @file_get_contents($url, false, $ctx);
   if ($resp === false) {
     throw new RuntimeException('Sin conexión con GTH');
   }
-  return (string) $resp;
+  $status = 0;
+  $nuevaCookie = $cookie;
+  foreach ($http_response_header ?? [] as $h) {
+    if (preg_match('#^HTTP/\S+\s+(\d{3})#', $h, $mm)) {
+      $status = (int) $mm[1];
+    } elseif (stripos($h, 'Set-Cookie:') === 0) {
+      $par = trim(explode(';', substr($h, 11))[0]);
+      if ($par !== '') {
+        $nuevaCookie = $par;
+      }
+    }
+  }
+  return [$status, $resp, $nuevaCookie];
 }
 
 try {
-  $login = gthPost($ch, ['Accion' => 'login', 'Usuario' => $usuario, 'Clave' => $clave, 'tabla' => 'sigth_usuario']);
+  [$stLogin, $login, $cookie] = gthPost($url, $cookie, ['Accion' => 'login', 'Usuario' => $usuario, 'Clave' => $clave, 'tabla' => 'sigth_usuario']);
   if (strpos($login, 'Error-autentificacion') !== false) {
     responder(401, ['ok' => false, 'error' => 'Credenciales GTH inválidas']);
   }
-  if (strpos($login, 'Correcto') === false) {
+  if ($stLogin !== 200 || strpos($login, 'Correcto') === false) {
     responder(502, ['ok' => false, 'error' => 'Respuesta de login GTH inesperada']);
   }
 
-  $crudo = gthPost($ch, [
+  [$stLectura, $crudo] = gthPost($url, $cookie, [
     'Accion' => 'leerCompletos',
     'datos' => [
       'nombre' => '',
@@ -95,13 +114,12 @@ try {
     ],
     'tabla' => 'tablas_gral',
   ]);
+  if ($stLectura !== 200) {
+    responder(502, ['ok' => false, 'error' => 'GTH respondió ' . $stLectura]);
+  }
 } catch (RuntimeException $e) {
-  curl_close($ch);
-  @unlink($cookie);
   responder(502, ['ok' => false, 'error' => $e->getMessage()]);
 }
-curl_close($ch);
-@unlink($cookie);
 
 $datos = json_decode($crudo, true);
 if (!is_array($datos) || !isset($datos['datos']['q_a']) || !is_array($datos['datos']['q_a'])) {
