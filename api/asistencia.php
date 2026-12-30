@@ -27,7 +27,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
   responder(405, ['ok' => false, 'error' => 'Method not allowed']);
 }
 
-$dir = dirname(__DIR__) . '/datos/asistencias/13010';
+$dir = '/var/www/unitrack-data/asistencias/13010';
 if (!is_dir($dir)) {
   responder(500, ['ok' => false, 'error' => 'Sin datos de asistencia']);
 }
