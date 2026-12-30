@@ -1,9 +1,9 @@
 import { createItem } from '../store.js';
-import { esc, escAttr, TYPE_LABELS, getTypeIcon, renderTaskStateButtons, todayLocalStr, avanzarPeriodoSuscripcion, UNIDADES_MEDIDA, MODOS_CAPTURA, derivarProductoGasto, evaluarCotizador, opcionCotizadorAProducto, redondear } from '../helpers.js';
+import { esc, escAttr, TYPE_LABELS, getTypeIcon, renderTaskStateButtons, todayLocalStr, avanzarPeriodoSuscripcion, UNIDADES_MEDIDA, MODOS_CAPTURA, derivarProductoGasto, evaluarCotizador, opcionCotizadorAProducto, redondear, DIAS_ALARMA } from '../helpers.js';
 import { logEvent } from '../logger.js';
 import { enviarMuestraOcr } from './ocrGasto.js';
 
-const TIPOS_FORM = ['task', 'note', 'event', 'suscripcion', 'gasto', 'ahorro', 'inversion', 'cuenta_banco', 'prestamo', 'carpeta'];
+const TIPOS_FORM = ['task', 'note', 'event', 'suscripcion', 'gasto', 'ahorro', 'inversion', 'cuenta_banco', 'prestamo', 'alarma', 'carpeta'];
 
 export class ItemForm {
   constructor(store, onSave) {
@@ -200,7 +200,8 @@ export class ItemForm {
   }
 
   render(data) {
-    const item = data || { type: this.currentType, title: '', content: '', parent_id: this.parentId, priority: 2, fecha_inicio: '', fecha_fin: '', tags: [], estado: 'pendiente', monto: 0, periodicidad: this.currentType === 'suscripcion' ? 'mensual' : '', meta: 0, acumulado: 0 };
+    const item = data || { type: this.currentType, title: '', content: '', parent_id: this.parentId, priority: 2, fecha_inicio: '', fecha_fin: '', tags: [], estado: 'pendiente', monto: 0, periodicidad: this.currentType === 'suscripcion' ? 'mensual' : '', meta: 0, acumulado: 0, hora: '', dias: '' };
+    const diasAlarma = new Set(String(item.dias || '').split(',').map(d => d.trim()).filter(Boolean));
     if (!data && item.type === 'suscripcion' && !item.fecha_inicio) {
       item.fecha_inicio = avanzarPeriodoSuscripcion(todayLocalStr(), item.periodicidad || 'mensual');
     }
@@ -295,6 +296,17 @@ export class ItemForm {
           </div>
         </div>
       </div>
+      <div class="panel-field" id="f-alarma-group" style="display:none;">
+        <label for="f-hora">Hora</label>
+        <input id="f-hora" type="time" value="${escAttr(item.hora || '')}">
+        <div style="margin-top:8px;">
+          <label>Días de repetición</label>
+          <div class="alarm-dias-group" id="f-dias">
+            ${DIAS_ALARMA.map(([valor, letra]) => `<label class="alarm-dia"><input type="checkbox" value="${valor}" ${diasAlarma.has(valor) ? 'checked' : ''}><span>${letra}</span></label>`).join('')}
+          </div>
+          <div style="margin-top:4px;font-size:12px;color:var(--text-secondary);">Sin días marcados: suena una vez en la fecha indicada.</div>
+        </div>
+      </div>
       <div class="panel-field" id="f-estado-group">
         <label id="f-estado-label">Estado</label>
         <select id="f-estado">
@@ -373,7 +385,7 @@ export class ItemForm {
     const label = this.body.querySelector('#f-estado-label');
     const type = this.currentType;
     if (label) label.textContent = (type === 'suscripcion' && !this.currentId) ? 'Pago inicial' : 'Estado';
-    if (type === 'inversion' || type === 'cuenta_banco' || type === 'prestamo') {
+    if (type === 'inversion' || type === 'cuenta_banco' || type === 'prestamo' || type === 'alarma') {
       sel.style.display = 'none';
       sel.innerHTML = '';
       buttons.innerHTML = '';
@@ -435,6 +447,11 @@ export class ItemForm {
     const ffLabel = this.body.querySelector('#f-fecha-fin-label');
     const ffWrap = this.body.querySelector('#f-fecha-fin-wrap');
     if (!fiLabel || !ffLabel || !ffWrap) return;
+    if (type === 'alarma') {
+      fiLabel.textContent = 'Fecha (si no repite)';
+      ffWrap.style.display = 'none';
+      return;
+    }
     if (type === 'inversion' || type === 'prestamo') {
       fiLabel.textContent = 'Fecha inicio';
       ffWrap.style.display = 'none';
@@ -644,12 +661,14 @@ export class ItemForm {
     const cg = this.body.querySelector('#f-content-group');
     const tg = this.body.querySelector('#f-tags-group');
     const ml = this.body.querySelector('#f-monto-label');
+    const alg = this.body.querySelector('#f-alarma-group');
 
     const hideAll = type === 'note' || type === 'carpeta';
     const financiero = type === 'inversion' || type === 'cuenta_banco' || type === 'prestamo';
-    pg.style.display = (hideAll || financiero || type === 'ahorro' || type === 'gasto') ? 'none' : '';
+    const alarma = type === 'alarma';
+    pg.style.display = (hideAll || financiero || alarma || type === 'ahorro' || type === 'gasto') ? 'none' : '';
     dg.style.display = (hideAll || type === 'ahorro' || type === 'cuenta_banco') ? 'none' : '';
-    eg.style.display = (hideAll || financiero) ? 'none' : '';
+    eg.style.display = (hideAll || financiero || alarma) ? 'none' : '';
     mg.style.display = (type === 'suscripcion' || type === 'gasto' || type === 'ahorro' || financiero) ? '' : 'none';
     per.style.display = type === 'suscripcion' ? '' : 'none';
     ag.style.display = type === 'ahorro' ? '' : 'none';
@@ -658,6 +677,7 @@ export class ItemForm {
     if (dirg) dirg.style.display = type === 'prestamo' ? '' : 'none';
     if (cg) cg.style.display = type === 'cuenta_banco' ? 'none' : '';
     if (tg) tg.style.display = type === 'cuenta_banco' ? 'none' : '';
+    if (alg) alg.style.display = alarma ? '' : 'none';
     if (ml) {
       ml.textContent = type === 'inversion' ? 'Capital inicial'
         : type === 'cuenta_banco' ? 'Saldo inicial'
@@ -672,7 +692,7 @@ export class ItemForm {
     if (!title) { alert('El título es obligatorio'); logEvent('No se pudo guardar: el título es obligatorio.', 'error', 'item-form-error'); return; }
 
     const selPri = this.body.querySelector('.priority-opt.selected');
-    const priority = (type === 'note' || type === 'carpeta' || type === 'ahorro' || type === 'gasto') ? null : parseInt(selPri?.dataset.p || '2');
+    const priority = (type === 'note' || type === 'carpeta' || type === 'ahorro' || type === 'gasto' || type === 'alarma') ? null : parseInt(selPri?.dataset.p || '2');
 
     const childrenData = [];
     if (type === 'gasto') {
@@ -702,6 +722,68 @@ export class ItemForm {
             : { nombre, cantidad, precio_unitario: precio, unidad: null, total: null });
         }
       });
+    }
+
+    if (type === 'alarma') {
+      const hora = this.body.querySelector('#f-hora')?.value || '';
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(hora)) {
+        alert('Indica una hora válida');
+        logEvent('No se pudo guardar: indica una hora válida para la alarma.', 'error', 'item-form-error');
+        return;
+      }
+      const dias = [...this.body.querySelectorAll('#f-dias input:checked')].map(i => i.value).join(',');
+      const fechaAlarma = this.body.querySelector('#f-fecha-inicio')?.value || '';
+      if (!dias && !fechaAlarma) {
+        alert('Marca días de repetición o indica una fecha');
+        logEvent('No se pudo guardar: la alarma necesita días o fecha.', 'error', 'item-form-error');
+        return;
+      }
+      const existing = this.currentId ? this.store.getById(this.currentId) : null;
+      const estadoAlarma = existing?.estado === 'pausada' ? 'pausada' : 'activa';
+      const content = this.body.querySelector('#f-content')?.value || '';
+      try {
+        if (existing) {
+          this.store.update({
+            ...existing,
+            type: 'alarma',
+            title,
+            content,
+            tags: this.tags,
+            parent_id: this.parentId || existing.parent_id || null,
+            priority: null,
+            fecha_inicio: fechaAlarma,
+            fecha_fin: '',
+            estado: estadoAlarma,
+            monto: 0,
+            hora,
+            dias: dias || null,
+          });
+        } else {
+          const nueva = createItem({
+            type: 'alarma',
+            title,
+            content,
+            parent_id: this.parentId,
+            tags: this.tags,
+            priority: null,
+            fecha_inicio: fechaAlarma || todayLocalStr(),
+            fecha_fin: '',
+            estado: estadoAlarma,
+            monto: 0,
+            hora,
+            dias: dias || null,
+          });
+          this.store.add(nueva);
+        }
+      } catch (error) {
+        const mensaje = error?.message || 'No se pudo guardar';
+        alert(mensaje);
+        logEvent(`No se pudo guardar: ${mensaje}`, 'error', 'item-form-error');
+        return;
+      }
+      this.close();
+      if (this.onSave) this.onSave();
+      return;
     }
 
     const montoUser = (type === 'suscripcion' || type === 'gasto' || type === 'ahorro'

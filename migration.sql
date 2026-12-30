@@ -93,3 +93,7 @@ ALTER TABLE items_finanza ADD COLUMN IF NOT EXISTS total NUMERIC(12,2) NULL;
 
 ALTER TABLE items_finanza ADD COLUMN IF NOT EXISTS origen_id VARCHAR(64) NULL;
 CREATE INDEX IF NOT EXISTS idx_items_finanza_origen ON items_finanza(origen_id);
+
+-- Alarmas: hora local HH:MM y días de repetición (ISO 1=lunes..7=domingo; vacío = una vez en fecha_inicio).
+ALTER TABLE items_finanza ADD COLUMN IF NOT EXISTS hora VARCHAR(5) NULL;
+ALTER TABLE items_finanza ADD COLUMN IF NOT EXISTS dias VARCHAR(20) NULL;

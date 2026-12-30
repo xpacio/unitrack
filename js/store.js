@@ -8,10 +8,10 @@ export function createItem(data = {}) {
   const sinPrioridad = type === 'note' || type === 'carpeta' || type === 'ahorro'
     || type === 'inversion' || type === 'inversion_movimiento' || type === 'inversion_valoracion'
     || type === 'cuenta_banco' || type === 'cuenta_movimiento'
-    || type === 'prestamo' || type === 'prestamo_pago';
+    || type === 'prestamo' || type === 'prestamo_pago' || type === 'alarma';
   const estado = data.estado || (
     type === 'note' || type === 'carpeta' ? null
-    : (type === 'suscripcion' || type === 'inversion' || type === 'cuenta_banco') ? 'activa'
+    : (type === 'suscripcion' || type === 'inversion' || type === 'cuenta_banco' || type === 'alarma') ? 'activa'
     : type === 'cuenta_movimiento' ? 'ingreso'
     : type === 'prestamo' ? 'activo'
     : type === 'prestamo_pago' ? 'abono'
@@ -36,6 +36,8 @@ export function createItem(data = {}) {
     unidad: data.unidad ?? null,
     total: data.total ?? null,
     origen_id: data.origen_id ?? null,
+    hora: data.hora || null,
+    dias: data.dias || null,
     created: Date.now(),
     updated: Date.now(),
   };
@@ -1173,6 +1175,12 @@ export class Store {
     this._dispatchStatus();
     this.sync().catch(() => {});
     return inversion;
+  }
+
+  getAlarmas() {
+    return this.items
+      .filter(i => i.type === 'alarma')
+      .sort((a, b) => (a.hora || '').localeCompare(b.hora || '') || (a.title || '').localeCompare(b.title || ''));
   }
 
   getPrestamos() {

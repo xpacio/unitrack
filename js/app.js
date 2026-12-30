@@ -7,6 +7,7 @@ import { initAuthUI } from './authUI.js';
 import { logEvent } from './logger.js';
 import { setCsrfTokenProvider, iniciarCola } from './ocrQueue.js';
 import { prellenarGastoDesdeOcr } from './components/ocrGasto.js';
+import { inicializarAlarmas } from './alarmas.js';
 
 const auth = new Auth();
 let store = null;
@@ -49,6 +50,7 @@ const VIEW_LOADERS = {
   notes: { load: () => import('./views/noteView.js'), exportName: 'NoteView' },
   timeline: { load: () => import('./views/timelineView.js'), exportName: 'TimelineView' },
   finanzas: { load: () => import('./views/finanzaView.js'), exportName: 'FinanzaView' },
+  alarmas: { load: () => import('./views/alarmView.js'), exportName: 'AlarmView' },
 };
 const viewPromises = {};
 let viewSwitchToken = 0;
@@ -310,6 +312,7 @@ async function initApp() {
   logEvent('Preparando datos locales…', 'info');
   store = new Store({ noSeed: true, getCsrfToken: () => auth.getCsrfToken() });
   store.asegurarCarpetasCanonicas();
+  inicializarAlarmas(store);
   setCsrfTokenProvider(() => auth.getCsrfToken());
   logEvent('Espacio local listo.', 'success');
   clipboard.init(store);
@@ -323,7 +326,7 @@ async function initApp() {
     btn.addEventListener('click', () => switchView(btn.dataset.view));
   });
 
-  const viewDefaultType = { tasks: 'task', notes: 'note', timeline: 'event', finanzas: 'gasto' };
+  const viewDefaultType = { tasks: 'task', notes: 'note', timeline: 'event', finanzas: 'gasto', alarmas: 'alarma' };
   document.getElementById('btn-add').addEventListener('click', () => {
     lazyForm.currentType = viewDefaultType[getActiveView()] || 'task';
     lazyForm.parentId = null;
@@ -380,7 +383,7 @@ async function initApp() {
       const data = store.getById(id);
       if (!data) return;
       const viewMap = {
-        task: 'tasks', note: 'notes', event: 'timeline', carpeta: 'tasks',
+        task: 'tasks', note: 'notes', event: 'timeline', carpeta: 'tasks', alarma: 'alarmas',
         suscripcion: 'finanzas', gasto: 'finanzas', ahorro: 'finanzas', inversion: 'finanzas', cuenta_banco: 'finanzas', prestamo: 'finanzas'
       };
       const view = viewMap[data.type] || 'tasks';
@@ -544,10 +547,10 @@ function renderSearchResults(q) {
   }
 
   const typeLabels = {
-    carpeta: 'Carpetas', task: 'Tareas', note: 'Notas', event: 'Eventos',
+    carpeta: 'Carpetas', alarma: 'Alarmas', task: 'Tareas', note: 'Notas', event: 'Eventos',
     suscripcion: 'Suscripciones', gasto: 'Gastos', ahorro: 'Ahorros', inversion: 'Inversiones', cuenta_banco: 'Cuentas de banco', prestamo: 'Préstamos'
   };
-  const typeOrder = ['carpeta', 'task', 'note', 'event', 'suscripcion', 'gasto', 'ahorro', 'inversion', 'cuenta_banco', 'prestamo'];
+  const typeOrder = ['carpeta', 'alarma', 'task', 'note', 'event', 'suscripcion', 'gasto', 'ahorro', 'inversion', 'cuenta_banco', 'prestamo'];
 
   const grouped = {};
   for (const item of results) {
@@ -600,7 +603,7 @@ function renderSearchResults(q) {
       searchState.scrollTop = container?.scrollTop || 0;
 
       const viewMap = {
-        task: 'tasks', note: 'notes', event: 'timeline', carpeta: 'tasks',
+        task: 'tasks', note: 'notes', event: 'timeline', carpeta: 'tasks', alarma: 'alarmas',
         suscripcion: 'finanzas', gasto: 'finanzas', ahorro: 'finanzas', inversion: 'finanzas', cuenta_banco: 'finanzas', prestamo: 'finanzas'
       };
       const view = viewMap[item.type] || 'tasks';

@@ -393,7 +393,17 @@ export const TYPE_LABELS = {
   inversion: 'Inversión', inversion_movimiento: 'Movimiento de inversión', inversion_valoracion: 'Valoración',
   cuenta_banco: 'Cuenta de banco', cuenta_movimiento: 'Movimiento de cuenta',
   prestamo: 'Préstamo', prestamo_pago: 'Abono de préstamo',
+  alarma: 'Alarma',
 };
+
+export const DIAS_ALARMA = [['1','L'],['2','M'],['3','X'],['4','J'],['5','V'],['6','S'],['7','D']];
+
+export function formatearDiasAlarma(dias, fechaInicio = '') {
+  const lista = String(dias || '').split(',').map(x => x.trim()).filter(Boolean);
+  if (lista.length === 0) return fechaInicio ? `Una vez (${fechaInicio})` : 'Sin programar';
+  if (lista.length === 7) return 'Diaria';
+  return lista.map(d => (DIAS_ALARMA.find(([v]) => v === d) || [d, d])[1]).join(', ');
+}
 
 const _icons = {
   task: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5h-2a2 2 0 0 0 -2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-12a2 2 0 0 0 -2 -2h-2" /><path d="M9 5a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2a2 2 0 0 1 -2 2h-2a2 2 0 0 1 -2 -2" /><path d="M9 14l2 2l4 -4" /></svg>',
@@ -409,6 +419,7 @@ const _icons = {
   cuenta_movimiento: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17l-2 -2l2 -2" /><path d="M5 15h14" /><path d="M17 7l2 2l-2 2" /><path d="M19 9h-14" /></svg>',
   prestamo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 8v-3a1 1 0 0 0 -1 -1h-10a2 2 0 0 0 0 4h12a1 1 0 0 1 1 1v6a1 1 0 0 1 -1 1h-12a2 2 0 0 1 -2 -2v-8" /><path d="M17 12h-2" /></svg>',
   prestamo_pago: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17l-2 -2l2 -2" /><path d="M5 15h14" /><path d="M17 7l2 2l-2 2" /><path d="M19 9h-14" /></svg>',
+  alarma: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 5a2 2 0 1 1 4 0a7 7 0 0 1 4 6v3a4 4 0 0 0 2 3h-16a4 4 0 0 0 2 -3v-3a7 7 0 0 1 4 -6" /><path d="M9 17v1a3 3 0 0 0 6 0v-1" /></svg>',
 };
 
 export function getTypeIcon(type) {
