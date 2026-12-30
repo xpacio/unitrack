@@ -1,8 +1,15 @@
 # UniTrack — pendientes y plan de trabajo
 
-Actualizado: 2026-12-30. Base del plan: `e7146b9 feat(ui): pantalla de carga inicial y ocultar botón de captura rápida`; últimos commits: `2c70a95` (tags), `6330176` (carga diferida), `e745729` (archivo), `2364e74` (inversiones). Estado: los puntos 1-4 están implementados; los puntos 5 (cuentas de banco) y 6 (préstamo simple) están implementados en el árbol de trabajo y pendientes de commit; el loader se sustituyó por una línea bajo el nav.
+Actualizado: 2026-12-30. Base del plan: `e7146b9 feat(ui): pantalla de carga inicial y ocultar botón de captura rápida`; últimos commits: `2c70a95` (tags), `6330176` (carga diferida), `e745729` (archivo), `2364e74` (inversiones). Estado: los puntos 1-6 están implementados y publicados (punto 5, cuentas de banco, en `5614a83`; punto 6, préstamo simple, en `64fc2ba`); el loader se sustituyó por una línea bajo el nav.
 
 Este archivo conserva el análisis y las decisiones propuestas para no depender del historial de la conversación. Cuando se implemente un punto, mover el resultado a `AGENTS.md` y marcar aquí lo que siga pendiente.
+
+## Pendientes vigentes
+
+- **Alarmas programables con sonido:** el usuario proporcionará el archivo de sonido; sin análisis aún (detalle al final de este archivo).
+- **Cuentas de banco, fase 2:** transferencias entre cuentas.
+- **Préstamo simple:** edición de abonos no incluida (solo alta y eliminación).
+- **Productos de gasto (análisis 2026-12-27):** el commit `3e91c50` cubrió `U1` (modos `cantidad_precio`/`cantidad_total`/`total_precio`), la unidad de medida (`D4`) y un cotizador efímero; `V2` queda cubierto con la columna `total` propia y `formatearProductoGasto()`. Siguen pendientes: `U2` (sugerencias de nombre), `U3` (precios más usados), `U4` (formulario de recompra; hoy `fz-detail-rebuy` sigue clonando directo) y `V1` (inputs numéricos nacen con `0`/`1` en `itemForm.js`/`finanzaView.js`). `V3` no tiene pruebas versionadas en el repo.
 
 ## Estado verificado del entorno
 
