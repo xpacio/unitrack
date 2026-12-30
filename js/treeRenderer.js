@@ -1,3 +1,5 @@
+import { CARPETAS_POR_TIPO, normalizarNombreCarpeta } from './helpers.js';
+
 export class TreeRenderer {
   constructor(store, allowedTypes = null, itemFilter = null) {
     this.store = store;
@@ -21,11 +23,19 @@ export class TreeRenderer {
     });
   }
 
+  _esCarpetaDeOtroTipo(item) {
+    if (!this.allowedTypes) return false;
+    const norm = normalizarNombreCarpeta(item.title);
+    const entry = Object.entries(CARPETAS_POR_TIPO).find(([, nombre]) => normalizarNombreCarpeta(nombre) === norm);
+    return !!entry && !this.allowedTypes.has(entry[0]);
+  }
+
   _construirArbol() {
     const visibles = new Set();
     for (const item of this.store.items) {
       if (!this._permitido(item)) continue;
       if (item.type === 'carpeta' && this.allowedTypes) {
+        if (this._esCarpetaDeOtroTipo(item)) continue;
         const hijos = this.store.getChildren(item.id);
         if (hijos.length > 0 && !this._carpetaConContenido(item)) continue;
       }

@@ -43,6 +43,10 @@ function validateItem(array $item): ?string {
   if (array_key_exists('origen_id', $item) && $item['origen_id'] !== null) {
     if (!is_string($item['origen_id']) || strlen($item['origen_id']) === 0 || strlen($item['origen_id']) > 64) return 'origen_id inválido';
   }
+  if (array_key_exists('parent_id', $item) && $item['parent_id'] !== null) {
+    if (!is_string($item['parent_id']) || strlen($item['parent_id']) === 0 || strlen($item['parent_id']) > 64) return 'parent_id inválido';
+    if ($item['parent_id'] === $item['id']) return 'parent_id no puede ser el mismo item';
+  }
   $type = $item['type'] ?? '';
   if ($type === 'cuenta_movimiento') {
     if (!in_array($item['estado'] ?? '', ['ingreso', 'retiro'], true)) return 'estado inválido para cuenta_movimiento';
@@ -136,6 +140,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
           http_response_code(400);
           echo json_encode(['error' => "Datos inválidos en item {$item['id']}: $error"]);
           exit;
+        }
+        if (!empty($item['parent_id'])) {
+          $parentOwnerStmt = $pdo->prepare("SELECT user_id FROM items WHERE id = :id");
+          $parentOwnerStmt->execute(['id' => $item['parent_id']]);
+          $parentOwner = $parentOwnerStmt->fetchColumn();
+          if ($parentOwner !== false && (string) $parentOwner !== (string) $userId) {
+            $pdo->rollBack();
+            http_response_code(400);
+            echo json_encode(['error' => "parent_id ajeno en item {$item['id']}"]);
+            exit;
+          }
         }
         $stmt->execute([
           'id' => $item['id'],

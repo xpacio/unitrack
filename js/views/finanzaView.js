@@ -12,7 +12,7 @@ export class FinanzaView {
     this.form = form;
     this.onTagClick = onTagClick;
     this.container = document.getElementById('view-finanzas');
-    this._accordionOpen = { inversiones: false, finanzas: true };
+    this._accordionOpen = { inversiones: false, cuentas: false, prestamos: false, gastos: false, finanzas: true };
     this._delegateEvents();
     this.render();
     window.addEventListener('ocr-cola-cambio', (e) => {
@@ -294,13 +294,14 @@ export class FinanzaView {
   }
 
   _aplicarColapso(id, colapsado) {
-    for (const row of this.container.querySelectorAll('.fz-row[data-parent-id]')) {
+    for (const row of this.container.querySelectorAll('.fz-row[data-parent-id], .fz-folder-children[data-parent-id]')) {
       if (row.dataset.parentId === id) row.hidden = colapsado;
     }
     for (const btn of this.container.querySelectorAll('[data-fz-colapso-toggle]')) {
       if (btn.dataset.id !== id) continue;
       const kids = Number(btn.dataset.kids) || 0;
-      const plural = kids === 1 ? 'producto' : 'productos';
+      const singular = btn.dataset.kidsLabel || 'producto';
+      const plural = kids === 1 ? singular : `${singular}s`;
       btn.setAttribute('aria-expanded', String(!colapsado));
       btn.setAttribute('aria-label', `${colapsado ? 'Expandir' : 'Colapsar'} ${kids} ${plural}`);
       btn.title = `${colapsado ? 'Expandir' : 'Colapsar'} ${kids} ${plural}`;
@@ -333,11 +334,8 @@ export class FinanzaView {
 
     const cuentas = this.store.getCuentasBanco();
     const prestamos = this.store.getPrestamos();
-    const contenidoFinanzas = this.renderCuentasBanco(cuentas)
-      + this.renderPrestamos(prestamos)
-      + this.renderResumen(totales)
+    const contenidoFinanzas = this.renderResumen(totales)
       + this.renderSuscripciones(suscripciones)
-      + this.renderGastos()
       + this.renderAhorros(ahorros)
       + (suscripciones.length === 0 && gastosCount === 0 && ahorros.length === 0 && inversiones.length === 0 && cuentas.length === 0 && prestamos.length === 0
         ? this.emptyState()
@@ -345,6 +343,9 @@ export class FinanzaView {
 
     const html = `<div class="fz-wrapper">
       ${this.renderAcordeon('inversiones', 'Inversiones', inversiones.length, this.renderInversiones(inversiones), '<button class="btn btn-secondary fz-inv-add" id="fz-inv-add" type="button">+ Nueva inversión</button>')}
+      ${this.renderAcordeon('cuentas', 'Cuentas de banco', cuentas.length, this.renderCuentasBanco(cuentas), '<button class="btn btn-secondary fz-cuenta-add" id="fz-cuenta-add" type="button">+ Nueva cuenta</button>')}
+      ${this.renderAcordeon('prestamos', 'Préstamos', prestamos.length, this.renderPrestamos(prestamos), '<button class="btn btn-secondary fz-prestamo-add" id="fz-prestamo-add" type="button">+ Nuevo préstamo</button>')}
+      ${this.renderAcordeon('gastos', 'Gastos', gastosCount, this.renderGastos())}
       ${this.renderAcordeon('finanzas', 'Finanzas', null, contenidoFinanzas)}
     </div>`;
     this.container.innerHTML = html;
@@ -382,81 +383,125 @@ export class FinanzaView {
 
   _toggleAccordion(seccion) {
     const abrir = !this._accordionOpen[seccion];
-    this._accordionOpen = { inversiones: false, finanzas: false };
-    if (abrir) this._accordionOpen[seccion] = true;
+    const siguiente = {};
+    for (const key of Object.keys(this._accordionOpen)) siguiente[key] = false;
+    if (abrir) siguiente[seccion] = true;
+    this._accordionOpen = siguiente;
     this._applyAccordionState();
   }
 
   _abrirAcordeon(seccion) {
     if (this._accordionOpen[seccion]) return;
-    this._accordionOpen = { inversiones: false, finanzas: false };
-    this._accordionOpen[seccion] = true;
+    const siguiente = {};
+    for (const key of Object.keys(this._accordionOpen)) siguiente[key] = false;
+    siguiente[seccion] = true;
+    this._accordionOpen = siguiente;
     this._applyAccordionState();
   }
 
-  renderCuentasBanco(cuentas = this.store.getCuentasBanco()) {
-    let html = `
-      <div class="fz-section fz-cuentas-section">
-        <div class="fz-section-head">
-          <h3 class="fz-section-title">Cuentas de banco</h3>
-          <button class="btn btn-secondary fz-cuenta-add" id="fz-cuenta-add" type="button">+ Nueva cuenta</button>
-        </div>`;
-    if (cuentas.length === 0) {
-      html += `<p class="fz-cuenta-empty">Aún no tienes cuentas de banco. Crea tu primera cuenta para registrar pagos, gastos e inversiones.</p></div>`;
-      return html;
+  _renderSeccionArbol({ tipo, renderItem, incluirItem = null, vacio = '' }) {
+    const carpetas = this.store.items.filter(i => i.type === 'carpeta');
+    const itemsTipo = this.store.items.filter(i => i.type === tipo && (!incluirItem || incluirItem(i)));
+    const carpetaCanonica = this.store.getCarpetaCanonica(tipo);
+    const visibles = new Set(itemsTipo.map(i => i.id));
+    const tieneDescendienteTipo = (carpeta, vistos = new Set()) => {
+      if (vistos.has(carpeta.id)) return false;
+      vistos.add(carpeta.id);
+      return this.store.getChildren(carpeta.id).some(h => {
+        if (h.type === tipo && (!incluirItem || incluirItem(h))) return true;
+        if (h.type === 'carpeta') return tieneDescendienteTipo(h, vistos);
+        return false;
+      });
+    };
+    for (const carpeta of carpetas) {
+      if (carpeta.id === carpetaCanonica?.id || tieneDescendienteTipo(carpeta)) visibles.add(carpeta.id);
     }
-    html += `<div class="fz-list">`;
-    for (const cuenta of cuentas) {
+    const candidatos = [...carpetas, ...itemsTipo].filter(i => visibles.has(i.id));
+    const childrenByParent = new Map();
+    for (const item of candidatos) {
+      let parentId = item.parent_id || null;
+      let saltos = 0;
+      while (parentId && !visibles.has(parentId) && saltos++ < 100) {
+        parentId = this.store.getById(parentId)?.parent_id || null;
+      }
+      if (parentId && !visibles.has(parentId)) parentId = null;
+      if (!childrenByParent.has(parentId)) childrenByParent.set(parentId, []);
+      childrenByParent.get(parentId).push(item);
+    }
+    const colapsados = this._cargarColapsados();
+    const renderNivel = (parentId) => {
+      const hijos = [...(childrenByParent.get(parentId) || [])];
+      hijos.sort((a, b) => {
+        if (a.type === 'carpeta' && b.type !== 'carpeta') return -1;
+        if (a.type !== 'carpeta' && b.type === 'carpeta') return 1;
+        if (a.type === 'carpeta' && b.type === 'carpeta') return (a.title || '').localeCompare(b.title || '');
+        return (b.fecha_inicio || '').localeCompare(a.fecha_inicio || '');
+      });
+      return hijos.map(item => {
+        if (item.type !== 'carpeta') return renderItem(item);
+        const kids = childrenByParent.get(item.id) || [];
+        const colapsado = colapsados.has(item.id);
+        const n = kids.length;
+        const singular = 'elemento';
+        const plural = n === 1 ? singular : `${singular}s`;
+        return `<div class="fz-folder" data-folder-id="${escAttr(item.id)}">
+          <div class="fz-folder-row">
+            <button type="button" class="fz-colapso-btn" data-fz-colapso-toggle data-id="${escAttr(item.id)}" data-kids="${n}" data-kids-label="${singular}" aria-expanded="${!colapsado}" aria-label="${colapsado ? 'Expandir' : 'Colapsar'} ${n} ${plural}" title="${colapsado ? 'Expandir' : 'Colapsar'} ${n} ${plural}">
+              <span class="fz-colapso-chevron" aria-hidden="true">▾</span>
+            </button>
+            <div class="fz-folder-title" data-id="${escAttr(item.id)}">${getTypeIcon('carpeta')}<span>${esc(item.title)}</span><span class="fz-row-date">${n} ${plural}</span></div>
+          </div>
+          <div class="fz-folder-children" data-parent-id="${escAttr(item.id)}"${colapsado ? ' hidden' : ''}>${renderNivel(item.id)}</div>
+        </div>`;
+      }).join('');
+    };
+    const html = renderNivel(null);
+    return html || vacio;
+  }
+
+  renderCuentasBanco(cuentas = this.store.getCuentasBanco()) {
+    if (cuentas.length === 0) {
+      return `<div class="fz-section fz-cuentas-section"><p class="fz-cuenta-empty">Aún no tienes cuentas de banco. Crea tu primera cuenta para registrar pagos, gastos e inversiones.</p></div>`;
+    }
+    const renderItem = (cuenta) => {
       let saldo = 0;
       try { saldo = this.store.saldoCuenta(cuenta.id); } catch {}
       const banco = cuenta.content ? `<span class="fz-row-date">${esc(cuenta.content)}</span>` : '';
-      html += `
-        <div class="fz-row fz-cuenta-row" data-id="${escAttr(cuenta.id)}">
-          <div class="fz-row-body" data-id="${escAttr(cuenta.id)}" style="cursor:pointer;flex:1;">
-            <div class="fz-row-title">${esc(cuenta.title)}</div>
-            <div class="fz-row-meta">
-              <span class="fz-row-amount">$${this.fmt(saldo)}</span>
-              ${banco}
-            </div>
+      return `<div class="fz-row fz-cuenta-row" data-id="${escAttr(cuenta.id)}">
+        <div class="fz-row-body" data-id="${escAttr(cuenta.id)}" style="cursor:pointer;flex:1;">
+          <div class="fz-row-title">${esc(cuenta.title)}</div>
+          <div class="fz-row-meta">
+            <span class="fz-row-amount">$${this.fmt(saldo)}</span>
+            ${banco}
           </div>
-        </div>`;
-    }
-    html += `</div></div>`;
-    return html;
+        </div>
+      </div>`;
+    };
+    return `<div class="fz-section fz-cuentas-section"><div class="fz-list">${this._renderSeccionArbol({ tipo: 'cuenta_banco', renderItem })}</div></div>`;
   }
 
   renderPrestamos(prestamos = this.store.getPrestamos()) {
-    let html = `
-      <div class="fz-section fz-prestamos-section">
-        <div class="fz-section-head">
-          <h3 class="fz-section-title">Préstamos</h3>
-          <button class="btn btn-secondary fz-prestamo-add" id="fz-prestamo-add" type="button">+ Nuevo préstamo</button>
-        </div>`;
     if (prestamos.length === 0) {
-      html += `<p class="fz-cuenta-empty">Aún no tienes préstamos. Registra uno para llevar el saldo pendiente y sus abonos.</p></div>`;
-      return html;
+      return `<div class="fz-section fz-prestamos-section"><p class="fz-cuenta-empty">Aún no tienes préstamos. Registra uno para llevar el saldo pendiente y sus abonos.</p></div>`;
     }
-    html += `<div class="fz-list">`;
-    for (const prestamo of prestamos) {
+    const renderItem = (prestamo) => {
       let calc = { saldoPendiente: Number(prestamo.monto) || 0, liquidado: false };
       try { calc = calcularSaldoPrestamo(prestamo, this.store.getPrestamoPagos(prestamo.id)); } catch {}
       const direccion = esPrestamoPorCobrar(prestamo) ? 'Por cobrar' : 'Por pagar';
       const contraparte = prestamo.content ? `<span class="fz-row-date">${esc(prestamo.content)}</span>` : '';
-      html += `
-        <div class="fz-row fz-prestamo-row" data-id="${escAttr(prestamo.id)}">
-          <div class="fz-row-body" data-id="${escAttr(prestamo.id)}" style="cursor:pointer;flex:1;">
-            <div class="fz-row-title">${esc(prestamo.title)}</div>
-            <div class="fz-row-meta">
-              <span class="fz-row-amount">$${this.fmt(calc.saldoPendiente)}</span>
-              <span class="fz-row-date">${esc(direccion)}</span>
-              ${contraparte}
-              ${calc.liquidado ? '<span class="fz-badge liquidado">Liquidado</span>' : ''}
-            </div>
+      return `<div class="fz-row fz-prestamo-row" data-id="${escAttr(prestamo.id)}">
+        <div class="fz-row-body" data-id="${escAttr(prestamo.id)}" style="cursor:pointer;flex:1;">
+          <div class="fz-row-title">${esc(prestamo.title)}</div>
+          <div class="fz-row-meta">
+            <span class="fz-row-amount">$${this.fmt(calc.saldoPendiente)}</span>
+            <span class="fz-row-date">${esc(direccion)}</span>
+            ${contraparte}
+            ${calc.liquidado ? '<span class="fz-badge liquidado">Liquidado</span>' : ''}
           </div>
-        </div>`;
-    }
-    html += `</div></div>`;
-    return html;
+        </div>
+      </div>`;
+    };
+    return `<div class="fz-section fz-prestamos-section"><div class="fz-list">${this._renderSeccionArbol({ tipo: 'prestamo', renderItem })}</div></div>`;
   }
 
   renderResumen(totales) {
@@ -535,35 +580,31 @@ export class FinanzaView {
     for (const [, kids] of childrenByParent) {
       kids.sort((a, b) => (b.fecha_inicio || '').localeCompare(a.fecha_inicio || ''));
     }
-
-    // Estado de colapso por gasto padre; descarta ids huérfanos (gastos borrados
-    // o que ya no son padre de productos).
     const colapsados = this._cargarColapsados();
     let depurado = false;
     for (const id of [...colapsados]) {
-      if (!childrenByParent.has(id)) {
+      if (childrenByParent.has(id)) continue;
+      const item = this.store.getById(id);
+      if (!item || item.type !== 'carpeta') {
         colapsados.delete(id);
         depurado = true;
       }
     }
     if (depurado) this._guardarColapsados(colapsados);
 
-    let html = `<div class="fz-section"><h3 class="fz-section-title">Gastos recientes (${roots.length})</h3><div class="fz-list">`;
-    let count = 0;
-    for (const root of roots) {
-      if (count >= 20) break;
+    const renderItem = (root) => {
       const kids = childrenByParent.get(root.id) || [];
       const colapsado = colapsados.has(root.id);
-      html += this._gastoRow(root, false, kids.length, null, colapsado);
-      count++;
-      for (const kid of kids) {
-        if (count >= 20) break;
-        html += this._gastoRow(kid, true, 0, root.id, colapsado);
-        count++;
-      }
-    }
-    html += `</div></div>`;
-    return html;
+      let html = this._gastoRow(root, false, kids.length, null, colapsado);
+      for (const kid of kids) html += this._gastoRow(kid, true, 0, root.id, colapsado);
+      return html;
+    };
+    const filas = this._renderSeccionArbol({
+      tipo: 'gasto',
+      renderItem,
+      incluirItem: (g) => !this.store._isGastoChild(g),
+    });
+    return `<div class="fz-section"><div class="fz-list">${filas}</div></div>`;
   }
 
   _gastoRow(item, indent, kidsCount = 0, parentId = null, colapsado = false) {
@@ -626,13 +667,7 @@ export class FinanzaView {
   }
 
   renderInversiones(items) {
-    let html = `<div class="fz-section fz-inv-section">`;
-    if (items.length === 0) {
-      html += `<p class="fz-inv-empty">Aún no hay inversiones registradas.</p></div>`;
-      return html;
-    }
-    html += `<div class="fz-list">`;
-    for (const item of items) {
+    const renderItem = (item) => {
       const movimientos = this.store.getInversionMovimientos(item.id);
       const valoraciones = this.store.getInversionValoraciones(item.id);
       const m = calcularMetricasInversion(item, movimientos, valoraciones);
@@ -640,25 +675,26 @@ export class FinanzaView {
       const claseGanancia = ganancia >= 0 ? 'inv-up' : 'inv-down';
       const signo = ganancia >= 0 ? '+' : '−';
       const rendimiento = m.rendimientoPct === null ? '—' : this.fmtPct(m.rendimientoPct);
-      html += `
-        <div class="fz-row fz-inv-row" data-id="${item.id}">
-          <div class="fz-row-body" data-id="${item.id}" style="cursor:pointer;flex:1;">
-            <div class="fz-inv-title-row">
-              <span class="fz-inv-icon">${getTypeIcon('inversion')}</span>
-              <span class="fz-row-title">${esc(item.title)}</span>
-            </div>
-            <div class="fz-row-meta">
-              <span class="fz-row-amount">$${this.fmt(m.valorActual)}</span>
-              <span class="fz-inv-gain ${claseGanancia}">${signo}$${this.fmt(Math.abs(ganancia))} (${rendimiento})</span>
-              ${m.tasaDiaria === null
-                ? '<span class="fz-row-date">Sin tasa aún</span>'
-                : `<span class="fz-row-date">Tasa diaria ${this.fmtPct(m.tasaDiaria, 4)}</span>`}
-            </div>
+      return `<div class="fz-row fz-inv-row" data-id="${item.id}">
+        <div class="fz-row-body" data-id="${item.id}" style="cursor:pointer;flex:1;">
+          <div class="fz-inv-title-row">
+            <span class="fz-inv-icon">${getTypeIcon('inversion')}</span>
+            <span class="fz-row-title">${esc(item.title)}</span>
           </div>
-        </div>`;
+          <div class="fz-row-meta">
+            <span class="fz-row-amount">$${this.fmt(m.valorActual)}</span>
+            <span class="fz-inv-gain ${claseGanancia}">${signo}$${this.fmt(Math.abs(ganancia))} (${rendimiento})</span>
+            ${m.tasaDiaria === null
+              ? '<span class="fz-row-date">Sin tasa aún</span>'
+              : `<span class="fz-row-date">Tasa diaria ${this.fmtPct(m.tasaDiaria, 4)}</span>`}
+          </div>
+        </div>
+      </div>`;
+    };
+    if (items.length === 0) {
+      return `<div class="fz-section fz-inv-section"><p class="fz-inv-empty">Aún no hay inversiones registradas.</p></div>`;
     }
-    html += `</div></div>`;
-    return html;
+    return `<div class="fz-section fz-inv-section"><div class="fz-list">${this._renderSeccionArbol({ tipo: 'inversion', renderItem })}</div></div>`;
   }
 
   _delegateEvents() {
@@ -689,14 +725,21 @@ export class FinanzaView {
       }
 
       if (e.target.closest('#fz-cuenta-add')) {
-        this._abrirAcordeon('finanzas');
+        this._abrirAcordeon('cuentas');
         this.openNuevaCuenta();
         return;
       }
 
       if (e.target.closest('#fz-prestamo-add')) {
-        this._abrirAcordeon('finanzas');
+        this._abrirAcordeon('prestamos');
         this.openNuevoPrestamo();
+        return;
+      }
+
+      const folderTitle = e.target.closest('.fz-folder-title');
+      if (folderTitle) {
+        const folderId = folderTitle.closest('.fz-folder')?.dataset.folderId;
+        if (folderId) this._toggleColapso(folderId);
         return;
       }
 

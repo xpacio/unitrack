@@ -309,6 +309,7 @@ async function initApp() {
   setBootStage(1);
   logEvent('Preparando datos locales…', 'info');
   store = new Store({ noSeed: true, getCsrfToken: () => auth.getCsrfToken() });
+  store.asegurarCarpetasCanonicas();
   setCsrfTokenProvider(() => auth.getCsrfToken());
   logEvent('Espacio local listo.', 'success');
   clipboard.init(store);
@@ -379,7 +380,7 @@ async function initApp() {
       const data = store.getById(id);
       if (!data) return;
       const viewMap = {
-        task: 'tasks', note: 'notes', event: 'timeline',
+        task: 'tasks', note: 'notes', event: 'timeline', carpeta: 'tasks',
         suscripcion: 'finanzas', gasto: 'finanzas', ahorro: 'finanzas', inversion: 'finanzas', cuenta_banco: 'finanzas', prestamo: 'finanzas'
       };
       const view = viewMap[data.type] || 'tasks';
@@ -543,10 +544,10 @@ function renderSearchResults(q) {
   }
 
   const typeLabels = {
-    task: 'Tareas', note: 'Notas', event: 'Eventos',
+    carpeta: 'Carpetas', task: 'Tareas', note: 'Notas', event: 'Eventos',
     suscripcion: 'Suscripciones', gasto: 'Gastos', ahorro: 'Ahorros', inversion: 'Inversiones', cuenta_banco: 'Cuentas de banco', prestamo: 'Préstamos'
   };
-  const typeOrder = ['task', 'note', 'event', 'suscripcion', 'gasto', 'ahorro', 'inversion', 'cuenta_banco', 'prestamo'];
+  const typeOrder = ['carpeta', 'task', 'note', 'event', 'suscripcion', 'gasto', 'ahorro', 'inversion', 'cuenta_banco', 'prestamo'];
 
   const grouped = {};
   for (const item of results) {
@@ -599,7 +600,7 @@ function renderSearchResults(q) {
       searchState.scrollTop = container?.scrollTop || 0;
 
       const viewMap = {
-        task: 'tasks', note: 'notes', event: 'timeline',
+        task: 'tasks', note: 'notes', event: 'timeline', carpeta: 'tasks',
         suscripcion: 'finanzas', gasto: 'finanzas', ahorro: 'finanzas', inversion: 'finanzas', cuenta_banco: 'finanzas', prestamo: 'finanzas'
       };
       const view = viewMap[item.type] || 'tasks';

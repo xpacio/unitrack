@@ -372,6 +372,21 @@ export function renderTaskStateButtons(estado, opts = {}) {
     return `<button type="button" class="estado-opt estado-${opt.id}${selected ? ' selected' : ''}" data-estado="${opt.id}" role="radio" aria-checked="${selected}" title="${opt.label}">${opt.icon}<span>${opt.label}</span></button>`;
   }).join('')}</div>`;
 }
+export const CARPETAS_POR_TIPO = {
+  task: 'Tareas', note: 'Notas', event: 'Eventos',
+  suscripcion: 'Suscripciones', gasto: 'Gastos', ahorro: 'Ahorros',
+  inversion: 'Inversiones', cuenta_banco: 'Cuentas', prestamo: 'Préstamos',
+  alarma: 'Alarmas',
+};
+
+export function normalizarNombreCarpeta(nombre) {
+  return String(nombre || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
+
+export function nombreCarpetaDeTipo(tipo) {
+  return CARPETAS_POR_TIPO[tipo] || null;
+}
+
 export const TYPE_LABELS = {
   task: 'Tarea', note: 'Nota', event: 'Evento',
   suscripcion: 'Suscripción', gasto: 'Gasto', ahorro: 'Ahorro', carpeta: 'Carpeta',

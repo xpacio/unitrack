@@ -1,4 +1,4 @@
-import { todayLocalStr, parseLocalDate, formatDateInput, avanzarPeriodoSuscripcion, importeGasto, propioGasto, hijosGasto, montoGastoArbol, redondear, TYPE_LABELS, esElementoArchivado, calcularSaldoCuenta, calcularSaldoPrestamo, esPrestamoPorCobrar } from './helpers.js';
+import { todayLocalStr, parseLocalDate, formatDateInput, avanzarPeriodoSuscripcion, importeGasto, propioGasto, hijosGasto, montoGastoArbol, redondear, TYPE_LABELS, esElementoArchivado, calcularSaldoCuenta, calcularSaldoPrestamo, esPrestamoPorCobrar, nombreCarpetaDeTipo, normalizarNombreCarpeta } from './helpers.js';
 import { logEvent } from './logger.js';
 import { Persistence } from './persistence.js';
 import { SyncEngine } from './syncEngine.js';
@@ -253,7 +253,57 @@ export class Store {
     }
   }
 
+  _getCarpetaCanonica(tipo, crear = false) {
+    const nombre = nombreCarpetaDeTipo(tipo);
+    if (!nombre) return null;
+    const norm = normalizarNombreCarpeta(nombre);
+    let carpeta = this.items.find(i =>
+      i.type === 'carpeta' && !i.parent_id && normalizarNombreCarpeta(i.title) === norm
+    );
+    if (!carpeta && crear) {
+      const now = Date.now();
+      carpeta = createItem({ type: 'carpeta', title: nombre, parent_id: null, estado: null, priority: null });
+      carpeta.created = now;
+      carpeta.updated = now;
+      this.items.push(carpeta);
+      this._dirtyIds.add(carpeta.id);
+      this._pendingCount = this._dirtyIds.size + this._pendingDeletes.length;
+    }
+    return carpeta || null;
+  }
+
+  getCarpetaCanonica(tipo) {
+    return this._getCarpetaCanonica(tipo, false);
+  }
+
+  _asignarCarpetaCanonica(item) {
+    if (!item || item.parent_id || item.type === 'carpeta') return false;
+    if (!nombreCarpetaDeTipo(item.type)) return false;
+    const carpeta = this._getCarpetaCanonica(item.type, true);
+    if (!carpeta || carpeta.id === item.id) return false;
+    item.parent_id = carpeta.id;
+    item.updated = Date.now();
+    this._dirtyIds.add(item.id);
+    return true;
+  }
+
+  // Migra ítems raíz existentes a su carpeta canónica (Gastos, Inversiones, ...).
+  asegurarCarpetasCanonicas({ sync = false } = {}) {
+    let cambios = false;
+    for (const item of [...this.items]) {
+      if (item.type === 'carpeta' || item.parent_id) continue;
+      if (this._asignarCarpetaCanonica(item)) cambios = true;
+    }
+    if (cambios) {
+      this._pendingCount = this._dirtyIds.size + this._pendingDeletes.length;
+      this.save();
+      if (sync) this.sync().catch(() => {});
+    }
+    return cambios;
+  }
+
   add(item) {
+    this._asignarCarpetaCanonica(item);
     const previousPendingCount = this._pendingCount;
     const dirtyBefore = new Map([[item.id, this._dirtyIds.has(item.id)]]);
     const parentSnapshots = [];
@@ -320,6 +370,7 @@ export class Store {
   }
 
   batchAdd(items) {
+    for (const item of items) this._asignarCarpetaCanonica(item);
     // Valida el sobregiro de gastos raíz pagados con cuenta antes de mutar nada,
     // considerando hijos del mismo lote y sumando por cuenta.
     const lenAntes = this.items.length;
@@ -598,6 +649,7 @@ export class Store {
 
       this._clearDeletesFromSnapshot(snapshot);
 
+      const carpetasCambiaron = this.asegurarCarpetasCanonicas();
       this._pendingCount = this._dirtyIds.size + this._pendingDeletes.length;
       // El monto de un padre es derivado: al mezclar cambios de otro
       // dispositivo se recalcula en vez de confiar en el agregado recibido.
@@ -612,6 +664,10 @@ export class Store {
         this._lastSyncAt = data.serverTime;
       }
       success = true;
+      if (carpetasCambiaron) {
+        this._syncNeeded = true;
+        this._syncNeededAuto = true;
+      }
       this._syncResult = 'success';
     } catch {
       if (mergeState) {
@@ -689,7 +745,8 @@ export class Store {
   }
 
   getByTag(tag) {
-    return this.items.filter(i => i.tags && i.tags.some(t => t.toLowerCase() === tag.toLowerCase()));
+    const internos = new Set(['inversion_movimiento', 'inversion_valoracion', 'cuenta_movimiento', 'prestamo_pago']);
+    return this.items.filter(i => !internos.has(i.type) && i.tags && i.tags.some(t => t.toLowerCase() === tag.toLowerCase()));
   }
 
   esArchivado(item, now = new Date()) {
