@@ -158,6 +158,10 @@
 .estado-opt.selected.estado-completada { border-color: var(--success); background: var(--success-light); color: var(--success); }
 .estado-opt.selected.estado-pagado { border-color: var(--success); background: var(--success-light); color: var(--success); }
 
+.tipo-group { display: grid; grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); }
+.tipo-opt { flex: 0 1 auto; }
+.estado-opt.selected.tipo-opt { border-color: var(--primary); background: var(--primary-light); color: var(--primary); }
+
 .search-bar {
   position: relative;
   margin-bottom: 16px;

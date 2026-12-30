@@ -1,7 +1,9 @@
 import { createItem } from '../store.js';
-import { esc, escAttr, TYPE_LABELS, renderTaskStateButtons, todayLocalStr, avanzarPeriodoSuscripcion, UNIDADES_MEDIDA, MODOS_CAPTURA, derivarProductoGasto, evaluarCotizador, opcionCotizadorAProducto, redondear } from '../helpers.js';
+import { esc, escAttr, TYPE_LABELS, getTypeIcon, renderTaskStateButtons, todayLocalStr, avanzarPeriodoSuscripcion, UNIDADES_MEDIDA, MODOS_CAPTURA, derivarProductoGasto, evaluarCotizador, opcionCotizadorAProducto, redondear } from '../helpers.js';
 import { logEvent } from '../logger.js';
 import { enviarMuestraOcr } from './ocrGasto.js';
+
+const TIPOS_FORM = ['task', 'note', 'event', 'suscripcion', 'gasto', 'ahorro', 'carpeta'];
 
 export class ItemForm {
   constructor(store, onSave) {
@@ -202,6 +204,8 @@ export class ItemForm {
     if (!data && item.type === 'suscripcion' && !item.fecha_inicio) {
       item.fecha_inicio = avanzarPeriodoSuscripcion(todayLocalStr(), item.periodicidad || 'mensual');
     }
+    const tipoInicial = TIPOS_FORM.includes(item.type) ? item.type : 'task';
+    this.currentType = tipoInicial;
     this.tags = [...(item.tags || [])];
     const cuentasBanco = this.store.getCuentasBanco();
     const cuentaActualId = data?.id && !this._esGastoHijo() ? (this.store.getMovimientoPorOrigen(data.id)?.parent_id || '') : '';
@@ -212,16 +216,13 @@ export class ItemForm {
 
     this.body.innerHTML = `
       <div class="panel-field">
-        <label>Tipo</label>
-        <select id="f-type">
-          <option value="task" ${item.type === 'task' ? 'selected' : ''}>Tarea</option>
-          <option value="note" ${item.type === 'note' ? 'selected' : ''}>Nota</option>
-          <option value="event" ${item.type === 'event' ? 'selected' : ''}>Evento</option>
-          <option value="suscripcion" ${item.type === 'suscripcion' ? 'selected' : ''}>Suscripción</option>
-          <option value="gasto" ${item.type === 'gasto' ? 'selected' : ''}>Gasto</option>
-          <option value="ahorro" ${item.type === 'ahorro' ? 'selected' : ''}>Ahorro</option>
-          <option value="carpeta" ${item.type === 'carpeta' ? 'selected' : ''}>Carpeta</option>
-        </select>
+        <label id="f-type-label">Tipo</label>
+        <div class="estado-group tipo-group" id="f-type-buttons" role="radiogroup" aria-labelledby="f-type-label">
+          ${TIPOS_FORM.map(t => {
+            const selected = t === tipoInicial;
+            return `<button type="button" class="estado-opt tipo-opt${selected ? ' selected' : ''}" data-tipo="${t}" role="radio" aria-checked="${selected}" title="${escAttr(TYPE_LABELS[t] || t)}">${getTypeIcon(t)}<span>${esc(TYPE_LABELS[t] || t)}</span></button>`;
+          }).join('')}
+        </div>
       </div>
       <div class="panel-field">
         <label>Título</label>
@@ -330,7 +331,7 @@ export class ItemForm {
   updateCuentaField() {
     const group = this.body.querySelector('#f-cuenta-group');
     if (!group) return;
-    const type = this.body.querySelector('#f-type')?.value;
+    const type = this.currentType;
     if (type === 'gasto') {
       const estado = this.body.querySelector('#f-estado-buttons .estado-opt.selected')?.dataset.estado || 'pendiente';
       group.style.display = estado === 'pagado' && !this._esGastoHijo() ? '' : 'none';
@@ -349,7 +350,7 @@ export class ItemForm {
     const buttons = this.body.querySelector('#f-estado-buttons');
     if (!sel || !buttons) return;
     const label = this.body.querySelector('#f-estado-label');
-    const type = this.body.querySelector('#f-type').value;
+    const type = this.currentType;
     if (label) label.textContent = (type === 'suscripcion' && !this.currentId) ? 'Pago inicial' : 'Estado';
     if (type === 'task') {
       const estado = ['pendiente', 'en_curso', 'pausada', 'completada'].includes(item.estado) ? item.estado : 'pendiente';
@@ -426,24 +427,33 @@ export class ItemForm {
     ffWrap.style.display = '';
   }
 
+  cambiarTipo(tipo) {
+    if (!TIPOS_FORM.includes(tipo)) return;
+    this.currentType = tipo;
+    this.body.querySelectorAll('#f-type-buttons .tipo-opt').forEach(b => {
+      const selected = b.dataset.tipo === tipo;
+      b.classList.toggle('selected', selected);
+      b.setAttribute('aria-checked', selected ? 'true' : 'false');
+    });
+    this.updateVisibility(tipo);
+    this.updateEstadoOptions({ type: tipo, estado: null });
+    if (tipo === 'suscripcion') {
+      const per = this.body.querySelector('#f-periodicidad');
+      if (per && !per.value) per.value = 'mensual';
+    }
+    this.updateDateFields(tipo);
+    this.updateCuentaField();
+  }
+
   attachEvents() {
-    const typeSel = this.body.querySelector('#f-type');
-    typeSel.addEventListener('change', () => {
-      this.currentType = typeSel.value;
-      this.updateVisibility(typeSel.value);
-      this.updateEstadoOptions({ type: typeSel.value, estado: null });
-      if (typeSel.value === 'suscripcion') {
-        const per = this.body.querySelector('#f-periodicidad');
-        if (per && !per.value) per.value = 'mensual';
-      }
-      this.updateDateFields(typeSel.value);
-      this.updateCuentaField();
+    this.body.querySelectorAll('#f-type-buttons .tipo-opt').forEach(btn => {
+      btn.addEventListener('click', () => this.cambiarTipo(btn.dataset.tipo));
     });
 
     const estadoSel = this.body.querySelector('#f-estado');
     if (estadoSel) {
       estadoSel.addEventListener('change', () => {
-        this.updateDateFields(this.body.querySelector('#f-type').value);
+        this.updateDateFields(this.currentType);
         this.updateCuentaField();
       });
     }
@@ -476,7 +486,7 @@ export class ItemForm {
           b.classList.toggle('selected', selected);
           b.setAttribute('aria-checked', selected ? 'true' : 'false');
         });
-        this.updateDateFields(this.body.querySelector('#f-type').value);
+        this.updateDateFields(this.currentType);
         this.updateCuentaField();
         return;
       }
@@ -610,7 +620,7 @@ export class ItemForm {
   }
 
   submit() {
-    const type = this.body.querySelector('#f-type').value;
+    const type = this.currentType;
     const title = this.body.querySelector('#f-title').value.trim();
     if (!title) { alert('El título es obligatorio'); logEvent('No se pudo guardar: el título es obligatorio.', 'error', 'item-form-error'); return; }
 
