@@ -1,6 +1,6 @@
 # UniTrack — pendientes y plan de trabajo
 
-Actualizado: 2026-12-30. Base del plan: `e7146b9 feat(ui): pantalla de carga inicial y ocultar botón de captura rápida`; últimos commits: `2c70a95` (tags), `6330176` (carga diferida), `e745729` (archivo), `2364e74` (inversiones). Estado: los puntos 1-4 están implementados; el punto 5 (cuentas de banco) está implementado en el árbol de trabajo y pendiente de commit; el loader se sustituyó por una línea bajo el nav.
+Actualizado: 2026-12-30. Base del plan: `e7146b9 feat(ui): pantalla de carga inicial y ocultar botón de captura rápida`; últimos commits: `2c70a95` (tags), `6330176` (carga diferida), `e745729` (archivo), `2364e74` (inversiones). Estado: los puntos 1-4 están implementados; los puntos 5 (cuentas de banco) y 6 (préstamo simple) están implementados en el árbol de trabajo y pendientes de commit; el loader se sustituyó por una línea bajo el nav.
 
 Este archivo conserva el análisis y las decisiones propuestas para no depender del historial de la conversación. Cuando se implemente un punto, mover el resultado a `AGENTS.md` y marcar aquí lo que siga pendiente.
 
@@ -114,6 +114,7 @@ Este archivo conserva el análisis y las decisiones propuestas para no depender 
 - 2026-12-26: corregido el falso «Atrasado» en Timeline: el conteo ahora es por días calendario (`calcularEstadoTimeline` en `helpers.js`) y respeta estado de tarea (`Completada`, `En curso`, `Pausada`); una tarea pendiente solo es `Atrasada` si su `fecha_fin` venció. Tipo correcto para Suscripción y Gasto; gastos pagados y pagos vencidos con etiquetas propias.
 - 2026-12-26: corregido fallo al guardar inversiones: `items.type` era `VARCHAR(10)` y los tipos `inversion_movimiento`/`inversion_valoracion` (20) provocaban 500 en sync. `migration.sql` amplía `items.type` a `VARCHAR(32)` y `items_finanza.id` a `VARCHAR(64)`; migración aplicada en producción.
 - 2026-12-27: Finanzas e Inversiones convertidos en acordeones exclusivos: Inversiones arriba (cerrado por defecto, con `+ Nueva inversión` en el encabezado) y Finanzas abajo (abierto por defecto, con resumen, suscripciones, gastos y ahorros). Abrir uno cierra el otro para evitar scroll entre secciones.
+- 2026-12-30: resuelto el punto 6 (préstamo simple sin intereses): `prestamo` con hijos `prestamo_pago`, saldo = monto − Σ abonos, liquidación automática y reapertura, abono mayor al saldo bloqueado, cuenta de banco opcional con `origen_id` y reversión al eliminar, sección "Préstamos" en Finanzas, sync actualizado sin migración. Prueba `/tmp/test_unitrack_prestamo.mjs`. Queda pendiente la edición de abonos (no incluida).
 - 2026-12-30: resuelto el punto 5 (cuentas de banco): `cuenta_banco` con movimientos hijos `cuenta_movimiento`, saldo calculado (inicial + ingresos − retiros) con sobregiro bloqueado, migración `items_finanza.origen_id` + índice, soporte en `api/sync.php` y `Store`, gasto raíz pagado/suscripción pagada/aportes y retiros de inversión con selector de cuenta obligatorio, sección "Cuentas de banco" en Finanzas y reversión/limpieza de movimientos al editar o eliminar. Queda pendiente fase 2: transferencias entre cuentas.
 
 ## Análisis: productos de gasto (2026-12-27)
@@ -184,9 +185,32 @@ Solicitud: capturar productos por cantidad + costo total (ej. 50 g / 1.5 kg por 
 
 - Transferencias entre cuentas.
 
-## Pendiente: préstamo simple sin intereses (2026-12-30)
+## 6. Préstamo simple — RESUELTO (2026-12-30)
 
-Solicitud del usuario: nuevo tipo de finanza para un préstamo simple sin intereses. Sin análisis ni implementación aún.
+### Resultado implementado
+
+- Datos: sin migración; reutiliza `items`/`items_finanza`. `prestamo` es el ítem padre (`monto` original > 0, `content` = contraparte, `periodicidad` reutilizada como dirección `por_cobrar`|`por_pagar`, estado `activo`|`liquidado`, `fecha_inicio`, tags) con hijos internos `prestamo_pago` (`monto` = abono > 0, `fecha_inicio`, `estado` = `abono`, `title` = referencia).
+- `api/sync.php`: tipos `prestamo`/`prestamo_pago` en `VALID_TYPES` y `$finanzaTypes`; estados `activo`, `liquidado` y `abono` en `VALID_ESTADOS`; validación por tipo (`prestamo`: `monto` > 0, `estado` ∈ {`activo`,`liquidado`}, `periodicidad` ∈ {`por_cobrar`,`por_pagar`}; `prestamo_pago`: `monto` > 0 y `estado` = `abono`).
+- Store: `getPrestamos()`, `getPrestamoPagos()`, `crearPrestamo({title, content, tags, direccion, monto, fechaInicio, cuentaId})`, `registrarPagoPrestamo(prestamoId, monto, fecha, cuentaId, referencia)`, `eliminarPagoPrestamo(pagoId)`. `helpers.js`: `calcularSaldoPrestamo()` y `esPrestamoPorCobrar()`.
+- `prestamo_pago` excluido de `Store.search()`; `prestamo` abre Finanzas en búsqueda y tags (`js/app.js`).
+- UI: sección "Préstamos" dentro del acordeón Finanzas con alta (`+ Nuevo préstamo`), detalle con saldo, abonos y eliminar, y edición que restringe monto/dirección si ya hay abonos.
+
+### Reglas aplicadas
+
+- Saldo pendiente = `monto` original − Σ abonos, sin intereses.
+- Liquidación automática al saldo 0 (tolerancia 0.005) y reapertura a `activo` al eliminar un abono.
+- Un abono mayor al saldo pendiente se bloquea.
+- Cuenta de banco OPCIONAL con `origen_id`: un préstamo `por_cobrar` al crear genera retiro y uno `por_pagar` ingreso; cada abono mueve la cuenta al sentido opuesto (ingreso al cobrar, retiro al pagar). Default de cuenta al abonar = cuenta del préstamo; sobregiro bloqueado; eliminar un pago o el préstamo revierte sus movimientos (`delete()` borra hijos y `cuenta_movimiento` con `origen_id`).
+
+### Verificación
+
+- `php -l api/sync.php` y `node --check` en `js/store.js`, `js/helpers.js`, `js/app.js`, `js/views/finanzaView.js`.
+- Prueba Node `/tmp/test_unitrack_prestamo.mjs`.
+
+### Pendientes
+
+- Sin intereses por diseño.
+- Edición de abonos no incluida (solo alta y eliminación).
 
 ## Pendiente: alarmas con sonido (2026-12-30)
 

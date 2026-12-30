@@ -380,7 +380,7 @@ async function initApp() {
       if (!data) return;
       const viewMap = {
         task: 'tasks', note: 'notes', event: 'timeline',
-        suscripcion: 'finanzas', gasto: 'finanzas', ahorro: 'finanzas', inversion: 'finanzas', cuenta_banco: 'finanzas'
+        suscripcion: 'finanzas', gasto: 'finanzas', ahorro: 'finanzas', inversion: 'finanzas', cuenta_banco: 'finanzas', prestamo: 'finanzas'
       };
       const view = viewMap[data.type] || 'tasks';
       const targetView = await switchView(view);
@@ -544,9 +544,9 @@ function renderSearchResults(q) {
 
   const typeLabels = {
     task: 'Tareas', note: 'Notas', event: 'Eventos',
-    suscripcion: 'Suscripciones', gasto: 'Gastos', ahorro: 'Ahorros', inversion: 'Inversiones', cuenta_banco: 'Cuentas de banco'
+    suscripcion: 'Suscripciones', gasto: 'Gastos', ahorro: 'Ahorros', inversion: 'Inversiones', cuenta_banco: 'Cuentas de banco', prestamo: 'Préstamos'
   };
-  const typeOrder = ['task', 'note', 'event', 'suscripcion', 'gasto', 'ahorro', 'inversion', 'cuenta_banco'];
+  const typeOrder = ['task', 'note', 'event', 'suscripcion', 'gasto', 'ahorro', 'inversion', 'cuenta_banco', 'prestamo'];
 
   const grouped = {};
   for (const item of results) {
@@ -600,7 +600,7 @@ function renderSearchResults(q) {
 
       const viewMap = {
         task: 'tasks', note: 'notes', event: 'timeline',
-        suscripcion: 'finanzas', gasto: 'finanzas', ahorro: 'finanzas', inversion: 'finanzas', cuenta_banco: 'finanzas'
+        suscripcion: 'finanzas', gasto: 'finanzas', ahorro: 'finanzas', inversion: 'finanzas', cuenta_banco: 'finanzas', prestamo: 'finanzas'
       };
       const view = viewMap[item.type] || 'tasks';
 

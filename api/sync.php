@@ -10,9 +10,9 @@ if (!isset($_SESSION['user_id'])) {
 
 $userId = $_SESSION['user_id'];
 
-const VALID_TYPES = ['task', 'note', 'event', 'carpeta', 'suscripcion', 'gasto', 'ahorro', 'inversion', 'inversion_movimiento', 'inversion_valoracion', 'cuenta_banco', 'cuenta_movimiento'];
+const VALID_TYPES = ['task', 'note', 'event', 'carpeta', 'suscripcion', 'gasto', 'ahorro', 'inversion', 'inversion_movimiento', 'inversion_valoracion', 'cuenta_banco', 'cuenta_movimiento', 'prestamo', 'prestamo_pago'];
 const VALID_PRIORITIES = [1, 2, 3];
-const VALID_ESTADOS = ['pendiente', 'en_curso', 'completada', 'activa', 'pausada', 'cancelada', 'pagado', 'aporte', 'retiro', 'ingreso', ''];
+const VALID_ESTADOS = ['pendiente', 'en_curso', 'completada', 'activa', 'activo', 'pausada', 'cancelada', 'pagado', 'aporte', 'retiro', 'ingreso', 'liquidado', 'abono', ''];
 const VALID_UNIDADES = ['kg', 'g', 'L', 'ml', 'pza'];
 
 function validateItem(array $item): ?string {
@@ -51,6 +51,15 @@ function validateItem(array $item): ?string {
   if ($type === 'cuenta_banco') {
     if (isset($item['monto']) && (!is_numeric($item['monto']) || (float) $item['monto'] < 0)) return 'monto debe ser mayor o igual a 0 para cuenta_banco';
   }
+  if ($type === 'prestamo') {
+    if (!isset($item['monto']) || !is_numeric($item['monto']) || (float) $item['monto'] <= 0) return 'monto debe ser mayor a 0 para prestamo';
+    if (array_key_exists('estado', $item) && $item['estado'] !== null && !in_array($item['estado'], ['activo', 'liquidado'], true)) return 'estado inválido para prestamo';
+    if (array_key_exists('periodicidad', $item) && $item['periodicidad'] !== null && !in_array($item['periodicidad'], ['por_cobrar', 'por_pagar'], true)) return 'periodicidad inválida para prestamo';
+  }
+  if ($type === 'prestamo_pago') {
+    if (!isset($item['monto']) || !is_numeric($item['monto']) || (float) $item['monto'] <= 0) return 'monto debe ser mayor a 0 para prestamo_pago';
+    if (($item['estado'] ?? '') !== 'abono') return 'estado inválido para prestamo_pago';
+  }
   return null;
 }
 
@@ -74,7 +83,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
   $pdo->beginTransaction();
   try {
-    $finanzaTypes = ['suscripcion', 'gasto', 'ahorro', 'inversion', 'inversion_movimiento', 'inversion_valoracion', 'cuenta_banco', 'cuenta_movimiento'];
+    $finanzaTypes = ['suscripcion', 'gasto', 'ahorro', 'inversion', 'inversion_movimiento', 'inversion_valoracion', 'cuenta_banco', 'cuenta_movimiento', 'prestamo', 'prestamo_pago'];
     $insertSql = "INSERT INTO items (id, type, title, content, parent_id, tags, priority, fecha_inicio, fecha_fin, estado, created, updated, user_id)
                   VALUES (:id, :type, :title, :content, :parent_id, :tags, :priority, :fecha_inicio, :fecha_fin, :estado, :created, :updated, :user_id)
                   ON CONFLICT (id) DO UPDATE SET

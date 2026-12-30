@@ -296,6 +296,24 @@ export function montoGastoArbol(store, item, vistos = new Set()) {
   return redondear(propioGasto(item) + hijos.reduce((s, k) => s + montoGastoArbol(store, k, vistos), 0));
 }
 
+// Saldo de un préstamo simple sin intereses: monto original − Σ abonos.
+export function calcularSaldoPrestamo(prestamo, pagos = []) {
+  const montoOriginal = redondear(Number(prestamo?.monto) || 0);
+  const totalAbonado = redondear((Array.isArray(pagos) ? pagos : []).reduce((total, pago) => {
+    if (!pago || pago.type !== 'prestamo_pago') return total;
+    const monto = Number(pago.monto);
+    return total + (Number.isFinite(monto) && monto > 0 ? monto : 0);
+  }, 0));
+  const saldoPendiente = redondear(montoOriginal - totalAbonado);
+  const liquidado = saldoPendiente <= 0.005;
+  return { montoOriginal, totalAbonado, saldoPendiente, liquidado };
+}
+
+// Un préstamo es por cobrar cuando yo presto (periodicidad = 'por_cobrar').
+export function esPrestamoPorCobrar(item) {
+  return !!item && item.type === 'prestamo' && item.periodicidad === 'por_cobrar';
+}
+
 // Movimientos de cuenta de banco (hijos internos de una cuenta).
 export function esMovimientoCuenta(item) {
   return !!item && item.type === 'cuenta_movimiento';
@@ -359,6 +377,7 @@ export const TYPE_LABELS = {
   suscripcion: 'Suscripción', gasto: 'Gasto', ahorro: 'Ahorro', carpeta: 'Carpeta',
   inversion: 'Inversión', inversion_movimiento: 'Movimiento de inversión', inversion_valoracion: 'Valoración',
   cuenta_banco: 'Cuenta de banco', cuenta_movimiento: 'Movimiento de cuenta',
+  prestamo: 'Préstamo', prestamo_pago: 'Abono de préstamo',
 };
 
 const _icons = {
@@ -373,6 +392,8 @@ const _icons = {
   inversion: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14c0 1.657 2.686 3 6 3s6 -1.343 6 -3s-2.686 -3 -6 -3s-6 1.343 -6 3" /><path d="M9 14v4c0 1.656 2.686 3 6 3s6 -1.344 6 -3v-4" /><path d="M3 6c0 1.072 1.144 2.062 3 2.598s4.144 .536 6 0c1.856 -.536 3 -1.526 3 -2.598c0 -1.072 -1.144 -2.062 -3 -2.598s-4.144 -.536 -6 0c-1.856 .536 -3 1.526 -3 2.598" /><path d="M3 6v10c0 .888 .772 1.45 2 2" /><path d="M3 11c0 .888 .772 1.45 2 2" /></svg>',
   cuenta_banco: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21l18 0" /><path d="M3 10l18 0" /><path d="M5 6l7 -3l7 3" /><path d="M4 10l0 11" /><path d="M20 10l0 11" /><path d="M8 14l0 3" /><path d="M12 14l0 3" /><path d="M16 14l0 3" /></svg>',
   cuenta_movimiento: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17l-2 -2l2 -2" /><path d="M5 15h14" /><path d="M17 7l2 2l-2 2" /><path d="M19 9h-14" /></svg>',
+  prestamo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 8v-3a1 1 0 0 0 -1 -1h-10a2 2 0 0 0 0 4h12a1 1 0 0 1 1 1v6a1 1 0 0 1 -1 1h-12a2 2 0 0 1 -2 -2v-8" /><path d="M17 12h-2" /></svg>',
+  prestamo_pago: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17l-2 -2l2 -2" /><path d="M5 15h14" /><path d="M17 7l2 2l-2 2" /><path d="M19 9h-14" /></svg>',
 };
 
 export function getTypeIcon(type) {

@@ -1,4 +1,4 @@
-import { todayLocalStr, parseLocalDate, formatDateInput, avanzarPeriodoSuscripcion, importeGasto, propioGasto, hijosGasto, montoGastoArbol, redondear, TYPE_LABELS, esElementoArchivado, calcularSaldoCuenta } from './helpers.js';
+import { todayLocalStr, parseLocalDate, formatDateInput, avanzarPeriodoSuscripcion, importeGasto, propioGasto, hijosGasto, montoGastoArbol, redondear, TYPE_LABELS, esElementoArchivado, calcularSaldoCuenta, calcularSaldoPrestamo, esPrestamoPorCobrar } from './helpers.js';
 import { logEvent } from './logger.js';
 import { Persistence } from './persistence.js';
 import { SyncEngine } from './syncEngine.js';
@@ -7,8 +7,15 @@ export function createItem(data = {}) {
   const type = data.type || 'task';
   const sinPrioridad = type === 'note' || type === 'carpeta' || type === 'ahorro'
     || type === 'inversion' || type === 'inversion_movimiento' || type === 'inversion_valoracion'
-    || type === 'cuenta_banco' || type === 'cuenta_movimiento';
-  const estado = data.estado || (type === 'note' || type === 'carpeta' ? null : (type === 'suscripcion' || type === 'inversion' || type === 'cuenta_banco') ? 'activa' : type === 'cuenta_movimiento' ? 'ingreso' : 'pendiente');
+    || type === 'cuenta_banco' || type === 'cuenta_movimiento'
+    || type === 'prestamo' || type === 'prestamo_pago';
+  const estado = data.estado || (
+    type === 'note' || type === 'carpeta' ? null
+    : (type === 'suscripcion' || type === 'inversion' || type === 'cuenta_banco') ? 'activa'
+    : type === 'cuenta_movimiento' ? 'ingreso'
+    : type === 'prestamo' ? 'activo'
+    : type === 'prestamo_pago' ? 'abono'
+    : 'pendiente');
   const item = {
     id: crypto.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
     type,
@@ -672,7 +679,8 @@ export class Store {
   search(query) {
     const q = query.toLowerCase();
     return this.items.filter(i =>
-      i.type !== 'inversion_movimiento' && i.type !== 'inversion_valoracion' && i.type !== 'cuenta_movimiento' && (
+      i.type !== 'inversion_movimiento' && i.type !== 'inversion_valoracion' && i.type !== 'cuenta_movimiento'
+      && i.type !== 'prestamo_pago' && (
         i.title.toLowerCase().includes(q) ||
         (i.content && i.content.toLowerCase().includes(q)) ||
         (i.tags && i.tags.some(t => t.toLowerCase().includes(q)))
@@ -1108,6 +1116,156 @@ export class Store {
     this._dispatchStatus();
     this.sync().catch(() => {});
     return inversion;
+  }
+
+  getPrestamos() {
+    return this.items.filter(i => i.type === 'prestamo');
+  }
+
+  getPrestamoPagos(prestamoId) {
+    return this.items
+      .filter(i => i.type === 'prestamo_pago' && i.parent_id === prestamoId)
+      .sort((a, b) => (a.fecha_inicio || '').localeCompare(b.fecha_inicio || ''));
+  }
+
+  // Crea un préstamo simple sin intereses. `direccion` es 'por_cobrar' (yo
+  // presto: retiro de cuenta) o 'por_pagar' (yo pido: ingreso a cuenta).
+  crearPrestamo({ title = '', content = '', tags = [], direccion = 'por_cobrar', monto = 0, fechaInicio, cuentaId = null } = {}) {
+    const limpio = String(title || '').trim();
+    if (!limpio) throw new Error('El título es obligatorio');
+    if (direccion !== 'por_cobrar' && direccion !== 'por_pagar') throw new Error('La dirección del préstamo es inválida');
+    const cantidad = redondear(Number(monto) || 0);
+    if (!Number.isFinite(cantidad) || cantidad <= 0) throw new Error('El monto debe ser mayor a 0');
+    const esPorCobrar = direccion === 'por_cobrar';
+    if (cuentaId) {
+      const cuenta = this.getById(cuentaId);
+      if (!cuenta || cuenta.type !== 'cuenta_banco') throw new Error('Cuenta de banco no encontrada');
+      if (esPorCobrar) this._validarSaldoCuenta(cuentaId, cantidad);
+    }
+    const fecha = /^\d{4}-\d{2}-\d{2}$/.test(fechaInicio || '') ? fechaInicio : todayLocalStr();
+    const now = Date.now();
+    const tagsLimpias = (Array.isArray(tags) ? tags : String(tags || '').split(','))
+      .map(t => String(t).trim()).filter(Boolean);
+
+    const prestamo = createItem({
+      type: 'prestamo',
+      title: limpio,
+      content,
+      tags: tagsLimpias,
+      monto: cantidad,
+      fecha_inicio: fecha,
+      estado: 'activo',
+      periodicidad: direccion,
+      priority: null,
+    });
+    prestamo.created = now;
+    prestamo.updated = now;
+
+    const items = [prestamo];
+    if (cuentaId) {
+      const tipoMov = esPorCobrar ? 'retiro' : 'ingreso';
+      const movCuenta = createItem({
+        type: 'cuenta_movimiento',
+        title: `${esPorCobrar ? 'Préstamo otorgado' : 'Préstamo recibido'}: ${limpio}`,
+        parent_id: cuentaId,
+        monto: cantidad,
+        fecha_inicio: fecha,
+        estado: tipoMov,
+        origen_id: prestamo.id,
+        priority: null,
+      });
+      movCuenta.created = now;
+      movCuenta.updated = now;
+      items.push(movCuenta);
+    }
+    this.batchAdd(items);
+    return prestamo;
+  }
+
+  _recalcularEstadoPrestamo(prestamoId, now = Date.now()) {
+    const prestamo = this.getById(prestamoId);
+    if (!prestamo || prestamo.type !== 'prestamo') return null;
+    const calc = calcularSaldoPrestamo(prestamo, this.getPrestamoPagos(prestamoId));
+    const nuevo = calc.liquidado ? 'liquidado' : 'activo';
+    if (prestamo.estado !== nuevo) {
+      prestamo.estado = nuevo;
+      prestamo.updated = now;
+      this._dirtyIds.add(prestamo.id);
+    }
+    return prestamo;
+  }
+
+  registrarPagoPrestamo(prestamoId, monto, fecha = todayLocalStr(), cuentaId = null, referencia = '') {
+    const prestamo = this.getById(prestamoId);
+    if (!prestamo || prestamo.type !== 'prestamo') throw new Error('Préstamo no encontrado');
+    const cantidad = redondear(Number(monto) || 0);
+    if (!Number.isFinite(cantidad) || cantidad <= 0) throw new Error('El monto debe ser mayor a 0');
+    const pagos = this.getPrestamoPagos(prestamoId);
+    const calc = calcularSaldoPrestamo(prestamo, pagos);
+    if (cantidad > calc.saldoPendiente + 0.005) {
+      throw new Error(`El abono de $${cantidad.toFixed(2)} supera el saldo pendiente de $${calc.saldoPendiente.toFixed(2)}`);
+    }
+    const esPorCobrar = esPrestamoPorCobrar(prestamo);
+    const movInicial = this.getMovimientoPorOrigen(prestamo.id);
+    const cuentaFinal = cuentaId || movInicial?.parent_id || null;
+    if (cuentaFinal) {
+      const cuenta = this.getById(cuentaFinal);
+      if (!cuenta || cuenta.type !== 'cuenta_banco') throw new Error('Cuenta de banco no encontrada');
+      if (!esPorCobrar) this._validarSaldoCuenta(cuentaFinal, cantidad);
+    }
+    const fechaMov = /^\d{4}-\d{2}-\d{2}$/.test(fecha || '') ? fecha : todayLocalStr();
+    const now = Date.now();
+    const ref = String(referencia || '').trim();
+
+    const pago = createItem({
+      type: 'prestamo_pago',
+      title: ref,
+      parent_id: prestamo.id,
+      monto: cantidad,
+      fecha_inicio: fechaMov,
+      estado: 'abono',
+      priority: null,
+    });
+    pago.created = now;
+    pago.updated = now;
+    this.items.push(pago);
+    this._dirtyIds.add(pago.id);
+
+    if (cuentaFinal) {
+      this._crearMovimientoCuenta(cuentaFinal, esPorCobrar ? 'ingreso' : 'retiro', cantidad, fechaMov, {
+        referencia: `${esPorCobrar ? 'Cobro de préstamo' : 'Pago de préstamo'}: ${prestamo.title}`,
+        origenId: pago.id,
+      });
+    }
+
+    this._recalcularEstadoPrestamo(prestamo.id, now);
+    this._pendingCount = this._dirtyIds.size + this._pendingDeletes.length;
+    this.save();
+    logEvent(`${esPorCobrar ? 'Cobro' : 'Pago'} registrado en préstamo: ${prestamo.title}`, 'success');
+    this._dispatchStatus();
+    this.sync().catch(() => {});
+    return pago;
+  }
+
+  eliminarPagoPrestamo(pagoId) {
+    const pago = this.getById(pagoId);
+    if (!pago || pago.type !== 'prestamo_pago') throw new Error('Pago de préstamo no encontrado');
+    const prestamo = this.getById(pago.parent_id);
+    if (!prestamo || prestamo.type !== 'prestamo') throw new Error('Préstamo no encontrado');
+    const movsCuenta = this.items.filter(i => i.type === 'cuenta_movimiento' && i.origen_id === pago.id);
+    this._validarSaldoTrasQuitarIngresos(movsCuenta);
+    const now = Date.now();
+    const idx = this.items.findIndex(i => i.id === pago.id);
+    if (idx !== -1) this.items.splice(idx, 1);
+    this._encolarDelete(pago.id);
+    this._borrarMovimientoPorOrigen(pago.id);
+    this._recalcularEstadoPrestamo(prestamo.id, now);
+    this._pendingCount = this._dirtyIds.size + this._pendingDeletes.length;
+    this.save();
+    logEvent(`Pago eliminado de préstamo: ${prestamo.title}`, 'success');
+    this._dispatchStatus();
+    this.sync().catch(() => {});
+    return prestamo;
   }
 
   _hijosGasto(parentId) {

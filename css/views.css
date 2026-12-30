@@ -594,3 +594,14 @@
   display: flex;
   justify-content: flex-start;
 }
+
+.fz-badge.liquidado {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--success);
+  background: var(--success-light, #e8f5e9);
+  padding: 1px 6px;
+  border-radius: 3px;
+}
+
+.fz-prestamo-add { flex-shrink: 0; font-size: 12px; padding: 5px 10px; }

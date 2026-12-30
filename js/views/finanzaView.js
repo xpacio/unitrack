@@ -4,7 +4,7 @@ import { contar as contarRecibosPendientes, trabajosEnProceso } from '../ocrQueu
 
 const TIPOS_OCR = ['oxxo', 'supermercado', 'gasolina', 'luz', 'restaurante', 'farmacia', 'otro'];
 const COLAPSADOS_KEY = 'unitrack_finanzas_colapsados';
-import { todayLocalStr, parseLocalDate, esc, escAttr, renderMarkdown, importeGasto, propioGasto, hijosGasto, montoGastoArbol, esGastoPagado, esElementoArchivado, getTaskStateIcon, getTypeIcon, calcularMetricasInversion, formatearProductoGasto, redondear } from '../helpers.js';
+import { todayLocalStr, parseLocalDate, esc, escAttr, renderMarkdown, importeGasto, propioGasto, hijosGasto, montoGastoArbol, esGastoPagado, esElementoArchivado, getTaskStateIcon, getTypeIcon, calcularMetricasInversion, calcularSaldoPrestamo, esPrestamoPorCobrar, formatearProductoGasto, redondear } from '../helpers.js';
 
 export class FinanzaView {
   constructor(store, form, onTagClick) {
@@ -332,12 +332,14 @@ export class FinanzaView {
     const gastosCount = this.store.items.filter(i => i.type === 'gasto' && !this.store._isGastoChild(i)).length;
 
     const cuentas = this.store.getCuentasBanco();
+    const prestamos = this.store.getPrestamos();
     const contenidoFinanzas = this.renderCuentasBanco(cuentas)
+      + this.renderPrestamos(prestamos)
       + this.renderResumen(totales)
       + this.renderSuscripciones(suscripciones)
       + this.renderGastos()
       + this.renderAhorros(ahorros)
-      + (suscripciones.length === 0 && gastosCount === 0 && ahorros.length === 0 && inversiones.length === 0 && cuentas.length === 0
+      + (suscripciones.length === 0 && gastosCount === 0 && ahorros.length === 0 && inversiones.length === 0 && cuentas.length === 0 && prestamos.length === 0
         ? this.emptyState()
         : '');
 
@@ -415,6 +417,40 @@ export class FinanzaView {
             <div class="fz-row-meta">
               <span class="fz-row-amount">$${this.fmt(saldo)}</span>
               ${banco}
+            </div>
+          </div>
+        </div>`;
+    }
+    html += `</div></div>`;
+    return html;
+  }
+
+  renderPrestamos(prestamos = this.store.getPrestamos()) {
+    let html = `
+      <div class="fz-section fz-prestamos-section">
+        <div class="fz-section-head">
+          <h3 class="fz-section-title">Préstamos</h3>
+          <button class="btn btn-secondary fz-prestamo-add" id="fz-prestamo-add" type="button">+ Nuevo préstamo</button>
+        </div>`;
+    if (prestamos.length === 0) {
+      html += `<p class="fz-cuenta-empty">Aún no tienes préstamos. Registra uno para llevar el saldo pendiente y sus abonos.</p></div>`;
+      return html;
+    }
+    html += `<div class="fz-list">`;
+    for (const prestamo of prestamos) {
+      let calc = { saldoPendiente: Number(prestamo.monto) || 0, liquidado: false };
+      try { calc = calcularSaldoPrestamo(prestamo, this.store.getPrestamoPagos(prestamo.id)); } catch {}
+      const direccion = esPrestamoPorCobrar(prestamo) ? 'Por cobrar' : 'Por pagar';
+      const contraparte = prestamo.content ? `<span class="fz-row-date">${esc(prestamo.content)}</span>` : '';
+      html += `
+        <div class="fz-row fz-prestamo-row" data-id="${escAttr(prestamo.id)}">
+          <div class="fz-row-body" data-id="${escAttr(prestamo.id)}" style="cursor:pointer;flex:1;">
+            <div class="fz-row-title">${esc(prestamo.title)}</div>
+            <div class="fz-row-meta">
+              <span class="fz-row-amount">$${this.fmt(calc.saldoPendiente)}</span>
+              <span class="fz-row-date">${esc(direccion)}</span>
+              ${contraparte}
+              ${calc.liquidado ? '<span class="fz-badge liquidado">Liquidado</span>' : ''}
             </div>
           </div>
         </div>`;
@@ -658,6 +694,12 @@ export class FinanzaView {
         return;
       }
 
+      if (e.target.closest('#fz-prestamo-add')) {
+        this._abrirAcordeon('finanzas');
+        this.openNuevoPrestamo();
+        return;
+      }
+
       if (e.target.closest('#fz-ocr-capturar')) {
         this.container.querySelector('#fz-ocr-file')?.click();
         return;
@@ -727,6 +769,14 @@ export class FinanzaView {
         panel.classList.remove('open');
         return;
       }
+      if (id === 'prestamo-new-save') {
+        this._saveNuevoPrestamo();
+        return;
+      }
+      if (id === 'prestamo-new-cancel') {
+        panel.classList.remove('open');
+        return;
+      }
       if (!item) return;
       const body = document.getElementById('panel-body');
       const actions = document.getElementById('panel-actions');
@@ -744,6 +794,37 @@ export class FinanzaView {
             alert(err?.message || 'No se pudo eliminar el movimiento');
           }
         }
+        return;
+      }
+
+      if (btn.classList.contains('prestamo-pago-delete')) {
+        const pagoId = btn.dataset.id;
+        if (!pagoId) return;
+        if (confirm('¿Eliminar este abono?')) {
+          try {
+            this.store.eliminarPagoPrestamo(pagoId);
+            this.render();
+            const actual = this.store.getById(item.id) || item;
+            this.openDetail(actual);
+          } catch (err) {
+            alert(err?.message || 'No se pudo eliminar el abono');
+          }
+        }
+        return;
+      }
+
+      if (id === 'prestamo-add-abono') {
+        this._mostrarFormAbonoPrestamo(item);
+        return;
+      }
+
+      if (id === 'prestamo-pago-save') {
+        this._guardarAbonoPrestamo(item);
+        return;
+      }
+
+      if (id === 'prestamo-pago-cancel') {
+        this.openDetail(item);
         return;
       }
 
@@ -768,7 +849,7 @@ export class FinanzaView {
           <button class="btn btn-primary" id="fz-edit-save">Guardar</button>
           <button class="btn btn-secondary" id="fz-edit-cancel">Cancelar</button>
           <div style="flex:1"></div>
-          ${item.type === 'inversion' || item.type === 'cuenta_banco' ? '' : '<button class="btn btn-secondary" id="fz-edit-cut">✂ Cortar</button>'}
+          ${item.type === 'inversion' || item.type === 'cuenta_banco' || item.type === 'prestamo' ? '' : '<button class="btn btn-secondary" id="fz-edit-cut">✂ Cortar</button>'}
         `;
         return;
       }
@@ -776,7 +857,9 @@ export class FinanzaView {
       if (id === 'fz-detail-delete') {
         const msg = item.type === 'cuenta_banco'
           ? '¿Eliminar esta cuenta y todos sus movimientos?'
-          : '¿Eliminar este elemento?';
+          : item.type === 'prestamo'
+            ? '¿Eliminar este préstamo y todos sus abonos?'
+            : '¿Eliminar este elemento?';
         if (confirm(msg)) {
           this.store.delete(item.id);
           panel.classList.remove('open');
@@ -1116,6 +1199,135 @@ export class FinanzaView {
     this.openDetail(actual);
   }
 
+  openNuevoPrestamo() {
+    this._currentDetailItem = null;
+    const panel = document.getElementById('detail-panel');
+    const body = document.getElementById('panel-body');
+    document.getElementById('panel-title').textContent = 'Nuevo préstamo';
+    body.innerHTML = this.renderNuevoPrestamoForm();
+    document.getElementById('panel-actions').innerHTML = `
+      <button class="btn btn-primary" id="prestamo-new-save">Crear</button>
+      <button class="btn btn-secondary" id="prestamo-new-cancel">Cancelar</button>
+    `;
+    document.getElementById('panel-close').onclick = () => panel.classList.remove('open');
+    panel.classList.add('open');
+  }
+
+  renderNuevoPrestamoForm() {
+    const cuentas = this.store.getCuentasBanco();
+    const cuentaField = cuentas.length > 0
+      ? `<div class="panel-field"><label>Cuenta de banco (opcional)</label>
+           <select id="prestamo-new-cuenta">
+             <option value="">Sin cuenta</option>
+             ${cuentas.map(c => `<option value="${escAttr(c.id)}">${esc(c.title)}</option>`).join('')}
+           </select>
+         </div>`
+      : '';
+    return `
+      <div class="inv-action-form">
+        <div class="panel-field"><label>Nombre</label><input id="prestamo-new-nombre" type="text" placeholder="Ej. Préstamo a Juan"></div>
+        <div class="panel-field"><label>Contraparte</label><input id="prestamo-new-contraparte" type="text" placeholder="Ej. Juan Pérez"></div>
+        <div class="panel-field"><label>Dirección</label>
+          <select id="prestamo-new-direccion">
+            <option value="por_cobrar">Por cobrar (yo presté)</option>
+            <option value="por_pagar">Por pagar (yo debo)</option>
+          </select>
+        </div>
+        <div class="panel-field"><label>Monto</label>
+          <div style="display:flex;align-items:center;gap:4px;">
+            <span style="font-size:16px;font-weight:600;color:var(--text-secondary);">$</span>
+            <input id="prestamo-new-monto" type="number" step="0.01" min="0.01" placeholder="0.00" style="flex:1;">
+          </div>
+        </div>
+        <div class="panel-field"><label>Fecha</label><input id="prestamo-new-fecha" type="date" value="${todayLocalStr()}" style="flex:1;"></div>
+        ${cuentaField}
+        <div class="panel-field"><label>Tags</label><input id="prestamo-new-tags" type="text" placeholder="tag1, tag2, ..."></div>
+        <div class="fz-form-error" id="prestamo-new-error" hidden></div>
+        <div class="inv-note">Préstamo simple sin intereses: el saldo pendiente es el monto original menos los abonos.</div>
+      </div>`;
+  }
+
+  _saveNuevoPrestamo() {
+    const errEl = document.getElementById('prestamo-new-error');
+    const mostrar = (m) => { if (errEl) { errEl.textContent = m; errEl.hidden = false; } else alert(m); };
+    const title = document.getElementById('prestamo-new-nombre')?.value.trim() || '';
+    if (!title) { mostrar('El nombre es obligatorio'); return; }
+    const content = document.getElementById('prestamo-new-contraparte')?.value.trim() || '';
+    const direccion = document.getElementById('prestamo-new-direccion')?.value || 'por_cobrar';
+    const raw = document.getElementById('prestamo-new-monto')?.value;
+    if (raw === '' || raw === null || raw === undefined) { mostrar('Captura el monto'); return; }
+    const monto = Number(raw);
+    if (!Number.isFinite(monto) || monto <= 0) { mostrar('El monto debe ser mayor a 0'); return; }
+    const fecha = document.getElementById('prestamo-new-fecha')?.value || todayLocalStr();
+    const tags = (document.getElementById('prestamo-new-tags')?.value || '').split(',').map(t => t.trim()).filter(Boolean);
+    const cuentaId = document.getElementById('prestamo-new-cuenta')?.value || null;
+    try {
+      const prestamo = this.store.crearPrestamo({ title, content, tags, direccion, monto, fechaInicio: fecha, cuentaId });
+      this.render();
+      this.openDetail(prestamo);
+    } catch (err) {
+      mostrar(err?.message || 'No se pudo crear el préstamo');
+    }
+  }
+
+  _mostrarFormAbonoPrestamo(item) {
+    if (item.type !== 'prestamo') return;
+    const body = document.getElementById('panel-body');
+    const cuentas = this.store.getCuentasBanco();
+    const movInicial = this.store.getMovimientoPorOrigen(item.id);
+    const cuentaDefault = movInicial?.parent_id || '';
+    const cuentaField = cuentas.length > 0
+      ? `<div class="panel-field"><label>Cuenta de banco (opcional)</label>
+           <select id="prestamo-pago-cuenta">
+             <option value="">Sin cuenta</option>
+             ${cuentas.map(c => `<option value="${escAttr(c.id)}" ${c.id === cuentaDefault ? 'selected' : ''}>${esc(c.title)}</option>`).join('')}
+           </select>
+         </div>`
+      : '';
+    body.innerHTML = `
+      <div class="inv-action-form" id="prestamo-pago-form">
+        <h4>Registrar abono</h4>
+        <div class="panel-field"><label>Monto</label>
+          <div style="display:flex;align-items:center;gap:4px;">
+            <span style="font-size:16px;font-weight:600;color:var(--text-secondary);">$</span>
+            <input id="prestamo-pago-monto" type="number" step="0.01" min="0.01" style="flex:1;">
+          </div>
+        </div>
+        <div class="panel-field"><label>Fecha</label><input id="prestamo-pago-fecha" type="date" value="${todayLocalStr()}" style="flex:1;"></div>
+        <div class="panel-field"><label>Referencia</label><input id="prestamo-pago-referencia" type="text" placeholder="Ej. Transferencia, efectivo"></div>
+        ${cuentaField}
+        <div class="fz-form-error" id="prestamo-pago-error" hidden></div>
+        <div class="inv-action-buttons">
+          <button type="button" class="btn btn-primary" id="prestamo-pago-save">Guardar</button>
+          <button type="button" class="btn btn-secondary" id="prestamo-pago-cancel">Cancelar</button>
+        </div>
+      </div>
+    ` + this.renderDetail(item);
+  }
+
+  _guardarAbonoPrestamo(item) {
+    const form = document.getElementById('prestamo-pago-form');
+    if (!form) return;
+    const errEl = document.getElementById('prestamo-pago-error');
+    const mostrar = (m) => { if (errEl) { errEl.textContent = m; errEl.hidden = false; } else alert(m); };
+    const raw = document.getElementById('prestamo-pago-monto')?.value;
+    if (raw === '' || raw === null || raw === undefined) { mostrar('Captura un monto'); return; }
+    const monto = Number(raw);
+    if (!Number.isFinite(monto) || monto <= 0) { mostrar('Captura un monto mayor a 0'); return; }
+    const fecha = document.getElementById('prestamo-pago-fecha')?.value || todayLocalStr();
+    const referencia = document.getElementById('prestamo-pago-referencia')?.value.trim() || '';
+    const cuentaId = document.getElementById('prestamo-pago-cuenta')?.value || null;
+    try {
+      this.store.registrarPagoPrestamo(item.id, monto, fecha, cuentaId, referencia);
+    } catch (err) {
+      mostrar(err?.message || 'No se pudo registrar el abono');
+      return;
+    }
+    this.render();
+    const actual = this.store.getById(item.id) || item;
+    this.openDetail(actual);
+  }
+
   _mostrarErrorEdicion(mensaje) {
     const errEl = document.getElementById('fz-edit-error');
     if (errEl) { errEl.textContent = mensaje; errEl.hidden = false; }
@@ -1127,6 +1339,36 @@ export class FinanzaView {
     const estadoAnterior = item.estado;
     const title = document.getElementById('fz-edit-title')?.value.trim();
     if (!title) { this._mostrarErrorEdicion('El título es obligatorio'); return; }
+    if (item.type === 'prestamo') {
+      item.title = title;
+      item.content = document.getElementById('fz-edit-content')?.value.trim() || '';
+      const tagsRaw = document.getElementById('fz-edit-tags')?.value || '';
+      item.tags = tagsRaw.split(',').map(t => t.trim()).filter(Boolean);
+      item.fecha_inicio = document.getElementById('fz-edit-fi')?.value || item.fecha_inicio;
+      const montoInput = document.getElementById('fz-edit-monto');
+      if (montoInput) {
+        const monto = Number(montoInput.value);
+        if (!Number.isFinite(monto) || monto <= 0) { this._mostrarErrorEdicion('El monto debe ser mayor a 0'); return; }
+        item.monto = monto;
+      }
+      const dirSel = document.getElementById('fz-edit-direccion');
+      if (dirSel) {
+        if (dirSel.value !== 'por_cobrar' && dirSel.value !== 'por_pagar') {
+          this._mostrarErrorEdicion('La dirección es inválida');
+          return;
+        }
+        item.periodicidad = dirSel.value;
+      }
+      try {
+        this.store.update(item);
+      } catch (err) {
+        this._mostrarErrorEdicion(err?.message || 'No se pudo actualizar el préstamo');
+        return;
+      }
+      this.openDetail(item);
+      this.render();
+      return;
+    }
     if (item.type === 'cuenta_banco') {
       item.title = title;
       item.content = document.getElementById('fz-edit-banco')?.value.trim() || '';
@@ -1229,6 +1471,12 @@ export class FinanzaView {
       actions.innerHTML = `
         <button class="btn btn-primary" id="cuenta-add-ingreso">+ Ingreso</button>
         <button class="btn btn-secondary" id="cuenta-add-retiro">− Retiro</button>
+        <button class="btn btn-secondary" id="fz-detail-edit">✎ Editar</button>
+        <button class="btn btn-danger" id="fz-detail-delete">🗑 Eliminar</button>
+      `;
+    } else if (item.type === 'prestamo') {
+      actions.innerHTML = `
+        <button class="btn btn-primary" id="prestamo-add-abono">+ Abono</button>
         <button class="btn btn-secondary" id="fz-detail-edit">✎ Editar</button>
         <button class="btn btn-danger" id="fz-detail-delete">🗑 Eliminar</button>
       `;
@@ -1344,6 +1592,41 @@ export class FinanzaView {
           ${filasMovs ? `<div class="fz-cuenta-mov-list">${filasMovs}</div>` : '<div class="inv-note">Sin movimientos.</div>'}
         </div>
       `;
+    } else if (item.type === 'prestamo') {
+      const pagos = this.store.getPrestamoPagos(item.id);
+      const calc = calcularSaldoPrestamo(item, pagos);
+      const esPorCobrar = esPrestamoPorCobrar(item);
+      const movInicial = this.store.getMovimientoPorOrigen(item.id);
+      const cuentaInicial = movInicial ? this.store.getById(movInicial.parent_id) : null;
+      const filasPagos = [...pagos].reverse().map(pago => {
+        const movCuenta = this.store.getMovimientoPorOrigen(pago.id);
+        const cuenta = movCuenta ? this.store.getById(movCuenta.parent_id) : null;
+        const ref = pago.title || 'Abono';
+        return `<div class="fz-cuenta-mov">
+          <div class="fz-cuenta-mov-info">
+            <div class="fz-cuenta-mov-title">${esc(ref)}</div>
+            <div class="fz-cuenta-mov-meta">
+              <span>${this.fmtFecha(pago.fecha_inicio)}</span>
+              ${cuenta ? `<span>Cuenta: ${esc(cuenta.title)}</span>` : ''}
+            </div>
+          </div>
+          <strong class="inv-up">+$${this.fmt(pago.monto)}</strong>
+          <button type="button" class="fz-mini-del prestamo-pago-delete" data-id="${escAttr(pago.id)}" title="Eliminar abono" aria-label="Eliminar abono">🗑</button>
+        </div>`;
+      }).join('');
+      extra = `
+        <div class="panel-field"><label>Contraparte</label><div>${item.content ? esc(item.content) : '—'}</div></div>
+        <div class="panel-field"><label>Dirección</label><div>${esPorCobrar ? 'Por cobrar' : 'Por pagar'}</div></div>
+        <div class="panel-field"><label>Estado</label><div style="font-weight:600;color:${calc.liquidado ? 'var(--success)' : 'var(--text-secondary)'};">${calc.liquidado ? 'Liquidado' : 'Activo'}</div></div>
+        <div class="panel-field"><label>Monto original</label><div style="font-weight:600;font-size:18px;">$${this.fmt(calc.montoOriginal)}</div></div>
+        <div class="panel-field"><label>Total abonado</label><div>$${this.fmt(calc.totalAbonado)}</div></div>
+        <div class="panel-field"><label>Saldo pendiente</label><div style="font-weight:600;font-size:18px;color:${calc.liquidado ? 'var(--success)' : 'var(--text)'};">$${this.fmt(calc.saldoPendiente)}</div></div>
+        <div class="panel-field"><label>Fecha inicio</label><div class="panel-value-date">${this.fmtFecha(item.fecha_inicio)}</div></div>
+        ${cuentaInicial ? `<div class="panel-field"><label>Cuenta inicial</label><div>${esc(cuentaInicial.title)}</div></div>` : ''}
+        <div class="panel-field"><label>Abonos (${pagos.length})</label>
+          ${filasPagos ? `<div class="fz-cuenta-mov-list">${filasPagos}</div>` : '<div class="inv-note">Sin abonos registrados.</div>'}
+        </div>
+      `;
     } else if (item.type === 'inversion') {
       const movimientos = this.store.getInversionMovimientos(item.id);
       const valoraciones = this.store.getInversionValoraciones(item.id);
@@ -1408,6 +1691,13 @@ export class FinanzaView {
         ${extra}
       `;
     }
+    if (item.type === 'prestamo') {
+      return `
+        <div class="panel-field"><label>Nombre</label><div class="panel-value-title">${esc(item.title)}</div></div>
+        ${extra}
+        <div class="panel-field"><label>Tags</label><div class="panel-value-tags">${tags}</div></div>
+      `;
+    }
 
     return `
       <div class="panel-field"><label>Título</label><div class="panel-value-title">${esc(item.title)}</div></div>
@@ -1418,6 +1708,43 @@ export class FinanzaView {
   }
 
   renderDetailEdit(item) {
+    if (item.type === 'prestamo') {
+      const pagos = this.store.getPrestamoPagos(item.id);
+      const esPorCobrar = esPrestamoPorCobrar(item);
+      const editable = pagos.length === 0;
+      let montoDireccion;
+      if (editable) {
+        montoDireccion = `
+          <div class="panel-field"><label>Monto</label>
+            <div style="display:flex;align-items:center;gap:4px;">
+              <span style="font-size:16px;font-weight:600;color:var(--text-secondary);">$</span>
+              <input id="fz-edit-monto" type="number" step="0.01" min="0.01" value="${Number(item.monto) || 0}" style="flex:1;">
+            </div>
+          </div>
+          <div class="panel-field"><label>Dirección</label>
+            <select id="fz-edit-direccion">
+              <option value="por_cobrar" ${esPorCobrar ? 'selected' : ''}>Por cobrar (yo presté)</option>
+              <option value="por_pagar" ${!esPorCobrar ? 'selected' : ''}>Por pagar (yo debo)</option>
+            </select>
+          </div>`;
+      } else {
+        const filas = pagos.map(p => `<div class="inv-mov"><span>${this.fmtFecha(p.fecha_inicio)}</span><strong>$${this.fmt(p.monto)}</strong></div>`).join('');
+        montoDireccion = `
+          <div class="panel-field"><label>Monto y dirección</label>
+            <div>$${this.fmt(item.monto)} · ${esPorCobrar ? 'Por cobrar' : 'Por pagar'}</div>
+            <div class="inv-note">No se pueden editar el monto ni la dirección porque ya hay abonos registrados.</div>
+          </div>
+          <div class="panel-field"><label>Abonos (solo lectura)</label><div class="inv-mov-list">${filas}</div></div>`;
+      }
+      return `
+        <div class="panel-field"><label>Nombre</label><input id="fz-edit-title" type="text" value="${escAttr(item.title)}"></div>
+        <div class="panel-field"><label>Contraparte</label><input id="fz-edit-content" type="text" value="${escAttr(item.content || '')}"></div>
+        ${montoDireccion}
+        <div class="panel-field"><label>Fecha</label><input id="fz-edit-fi" type="date" value="${item.fecha_inicio || ''}" style="flex:1;"></div>
+        <div class="panel-field"><label>Tags</label><input id="fz-edit-tags" type="text" value="${(item.tags || []).join(', ')}" placeholder="tag1, tag2, ..."></div>
+        <div class="fz-form-error" id="fz-edit-error" hidden></div>
+      `;
+    }
     if (item.type === 'cuenta_banco') {
       return `
         <div class="panel-field"><label>Título</label><input id="fz-edit-title" type="text" value="${escAttr(item.title)}"></div>
