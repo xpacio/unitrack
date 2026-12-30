@@ -315,8 +315,7 @@
 .fz-colapso-count { color: var(--text-muted); }
 .fz-colapso-count[hidden] { display: none; }
 .fz-row.vencida { border-left: 3px solid var(--danger); }
-.fz-row.pagado { opacity: 0.7; }
-.fz-row.pagado .fz-row-title { text-decoration: line-through; }
+.fz-row.pagado { opacity: 0.85; }
 .fz-badge.pagado { font-size: 10px; font-weight: 600; color: var(--success); background: var(--success-light, #e8f5e9); padding: 1px 6px; border-radius: 3px; }
 
 .fz-row-body { cursor: pointer; min-width: 0; }
@@ -650,3 +649,25 @@
 .alarm-dia { display: inline-flex; align-items: center; gap: 4px; padding: 5px 9px; border: 1px solid var(--border); border-radius: 6px; cursor: pointer; font-size: 13px; }
 .alarm-dia input { margin: 0; }
 .alarm-dia:has(input:checked) { background: var(--primary-light); border-color: var(--primary); color: var(--primary); font-weight: 600; }
+
+/* Gastos: fila compacta de una línea (título + meta + acción) */
+.fz-gasto-row { gap: 8px; }
+.fz-gasto-row .fz-gasto-body {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+.fz-gasto-row .fz-row-title { flex: 1 1 auto; min-width: 0; }
+.fz-gasto-row .fz-gasto-meta {
+  margin-top: 0;
+  flex-wrap: nowrap;
+  overflow: hidden;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.fz-gasto-row .fz-pay-btn { flex-shrink: 0; }
+@media (max-width: 520px) {
+  .fz-gasto-row .fz-gasto-meta { display: none; }
+}

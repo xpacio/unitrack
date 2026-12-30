@@ -400,9 +400,9 @@ export class FinanzaView {
   }
 
   _renderSeccionArbol({ tipo, renderItem, incluirItem = null, vacio = '' }) {
-    const carpetas = this.store.items.filter(i => i.type === 'carpeta');
-    const itemsTipo = this.store.items.filter(i => i.type === tipo && (!incluirItem || incluirItem(i)));
     const carpetaCanonica = this.store.getCarpetaCanonica(tipo);
+    const carpetas = this.store.items.filter(i => i.type === 'carpeta' && i.id !== carpetaCanonica?.id);
+    const itemsTipo = this.store.items.filter(i => i.type === tipo && (!incluirItem || incluirItem(i)));
     const visibles = new Set(itemsTipo.map(i => i.id));
     const tieneDescendienteTipo = (carpeta, vistos = new Set()) => {
       if (vistos.has(carpeta.id)) return false;
@@ -414,7 +414,7 @@ export class FinanzaView {
       });
     };
     for (const carpeta of carpetas) {
-      if (carpeta.id === carpetaCanonica?.id || tieneDescendienteTipo(carpeta)) visibles.add(carpeta.id);
+      if (tieneDescendienteTipo(carpeta)) visibles.add(carpeta.id);
     }
     const candidatos = [...carpetas, ...itemsTipo].filter(i => visibles.has(i.id));
     const childrenByParent = new Map();
@@ -626,11 +626,11 @@ export class FinanzaView {
       : '';
     const parentAttr = parentId ? ` data-parent-id="${escAttr(parentId)}"` : '';
     return `
-      <div class="fz-row ${pagado ? 'pagado' : ''}" data-id="${item.id}"${parentAttr} style="${marginLeft}"${parentId && colapsado ? ' hidden' : ''}>
+      <div class="fz-row fz-gasto-row ${pagado ? 'pagado' : ''}" data-id="${item.id}"${parentAttr} style="${marginLeft}"${parentId && colapsado ? ' hidden' : ''}>
         ${toggle}
-        <div class="fz-row-body" data-id="${item.id}" style="cursor:pointer;flex:1;">
+        <div class="fz-row-body fz-gasto-body" data-id="${item.id}" style="cursor:pointer;flex:1;">
           <div class="fz-row-title">${prefix}${paidIcon}${esc(item.title)}</div>
-          <div class="fz-row-meta">
+          <div class="fz-row-meta fz-gasto-meta">
             <span class="fz-row-amount">$${this.fmt(this._monto(item))}</span>
             ${expresion ? `<span class="fz-row-date">${esc(expresion)}</span>` : ''}
             <span class="fz-row-date">${item.fecha_inicio ? parseLocalDate(item.fecha_inicio).toLocaleDateString('es', { day: 'numeric', month: 'short' }) : '—'}</span>
