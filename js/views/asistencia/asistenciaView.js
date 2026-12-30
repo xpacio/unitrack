@@ -1,10 +1,10 @@
 import { esc } from '../../helpers.js';
-import { ASISTENCIAS } from './asistenciaData.js';
 
+const API = 'api/asistencia.php';
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 const MESES_CORTOS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
-const NOMBRES_DIA = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
-const DIAS_SEMANA = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
+const NOMBRES_DIA = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+const LETRAS_SEMANA = ['D', 'L', 'M', 'X', 'J', 'V', 'S'];
 const META = {
   ontime: 'A tiempo',
   late: 'Tarde',
@@ -25,6 +25,14 @@ function hhmm(hms) {
   return hms ? String(hms).slice(0, 5) : '--:--';
 }
 
+function fechaISO(y, m, d) {
+  return `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+
+function capitalizar(texto) {
+  return texto.charAt(0).toUpperCase() + texto.slice(1);
+}
+
 function desfaseCorte(d) {
   if (d === 7 || d === 23) return 'Descarga de incidencias 10:30 h';
   if (d === 6 || d === 22) return 'Último día para capturar';
@@ -40,10 +48,24 @@ function dedupe(horas) {
   return out;
 }
 
-function analizarDia(fecha, registro) {
+// Descanso cada 2 semanas; el último fue el sábado 19 de diciembre de 2026.
+function generarDescansos() {
+  const ancla = Date.UTC(2026, 11, 19);
+  const set = new Set();
+  for (let k = -26; k <= 4; k++) {
+    const dt = new Date(ancla + k * 14 * 86400000);
+    if (dt.getUTCFullYear() === 2026) {
+      set.add(fechaISO(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate()));
+    }
+  }
+  return set;
+}
+const DESCANSOS = generarDescansos();
+
+function analizarDia(fecha, registro, hoyISO) {
   const [y, m, d] = fecha.split('-').map(Number);
-  const dow = (new Date(y, m - 1, d).getDay() + 6) % 7;
-  const finde = dow >= 5;
+  const dow = new Date(y, m - 1, d).getDay();
+  const finde = dow === 0 || dow === 6;
   const marcas = registro ? dedupe(registro.m) : [];
   const incidencia = registro ? (registro.i || []).filter(Boolean).join(' · ') : '';
   const inc = incidencia.toLowerCase();
@@ -60,7 +82,7 @@ function analizarDia(fecha, registro) {
     else tarde = diff > 0;
     if (finde) {
       dia.status = 'guardia';
-      dia.nota = 'Jornada de guardia';
+      dia.nota = DESCANSOS.has(fecha) ? 'Guardia en día de descanso programado' : 'Jornada de guardia';
     } else if (!tarde) {
       dia.status = 'ontime';
       dia.nota = diff <= 0
@@ -77,47 +99,24 @@ function analizarDia(fecha, registro) {
   }
   if (finde) {
     dia.status = 'off';
-    dia.nota = incidencia || 'Fin de semana · Sin jornada laboral';
+    if (DESCANSOS.has(fecha)) dia.nota = 'Día de descanso · cada 2 semanas (último: 19 dic)';
+    else dia.nota = incidencia || 'Fin de semana · Sin jornada laboral';
   } else if (inc.includes('vacacion')) {
     dia.status = 'vacaciones';
     dia.nota = incidencia || 'Vacaciones';
   } else if (inc) {
     dia.status = 'off';
     dia.nota = incidencia;
-  } else if (fecha > ASISTENCIAS.fin) {
+  } else if (fecha > hoyISO) {
     dia.status = 'future';
     dia.nota = 'Jornada programada · 09:00 h';
+  } else if (!registro) {
+    dia.status = 'nodata';
+    dia.nota = 'Sin datos en el corte de GTH';
   } else {
     dia.status = 'absent';
     dia.nota = 'No asistió · Sin registro de entrada';
   }
-  return dia;
-}
-
-const REGISTRO_POR_FECHA = new Map(ASISTENCIAS.dias.map((d) => [d.f, d]));
-const CACHE_DIAS = new Map();
-
-function diaDe(fecha) {
-  if (CACHE_DIAS.has(fecha)) return CACHE_DIAS.get(fecha);
-  let dia;
-  if (fecha < ASISTENCIAS.inicio || fecha > ASISTENCIAS.fin) {
-    const [y, m, d] = fecha.split('-').map(Number);
-    const dow = (new Date(y, m - 1, d).getDay() + 6) % 7;
-    const finde = dow >= 5;
-    let status = 'nodata';
-    let nota = 'Sin datos en el corte de GTH';
-    if (finde) {
-      status = 'off';
-      nota = 'Fin de semana · Sin jornada laboral';
-    } else if (fecha > ASISTENCIAS.fin) {
-      status = 'future';
-      nota = 'Jornada programada · 09:00 h';
-    }
-    dia = { fecha, y, m: m - 1, d, dow, finde, marcas: [], incidencia: '', status, nota };
-  } else {
-    dia = analizarDia(fecha, REGISTRO_POR_FECHA.get(fecha));
-  }
-  CACHE_DIAS.set(fecha, dia);
   return dia;
 }
 
@@ -140,81 +139,181 @@ function detalleMarcas(dia) {
   return [hhmm(entrada), hhmm(comidaOut), hhmm(comidaIn), hhmm(salida)];
 }
 
-function capitalizar(texto) {
-  return texto.charAt(0).toUpperCase() + texto.slice(1);
-}
-
-function listaMeses() {
-  const [yi, mi] = ASISTENCIAS.inicio.split('-').map(Number);
-  const [yf, mf] = ASISTENCIAS.fin.split('-').map(Number);
-  const out = [];
-  let y = yi;
-  let m = mi - 1;
-  while (y < yf || (y === yf && m <= mf - 1)) {
-    out.push({ y, m, label: `${capitalizar(MESES[m])} ${y}` });
-    m++;
-    if (m > 11) {
-      m = 0;
-      y++;
-    }
-  }
-  return out;
-}
-
-function fechaISO(y, m, d) {
-  return `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-}
-
 export class AsistenciaView {
   constructor(store, form, onTagClick) {
     this.store = store;
     this.container = document.getElementById('view-asistencias');
-    this.meses = listaMeses();
-    const hoy = new Date();
-    let idx = this.meses.findIndex((mm) => mm.y === hoy.getFullYear() && mm.m === hoy.getMonth());
-    if (idx < 0) idx = this.meses.length - 1;
-    this.mesIdx = idx;
-    this.diaSel = Math.min(hoy.getDate(), this._diasDelMes(this.mesIdx));
+    this.cache = new Map();
+    this.loading = new Set();
+    this.empleado = '13010';
+    this.meses = [];
+    this.mesIdx = 0;
+    this.diaSel = 1;
     this.filtro = null;
     this.rango = 'trim';
+    this.error = '';
     this.container.addEventListener('click', (e) => this._onClick(e));
-    this.render();
+    this._iniciar();
+  }
+
+  _hoyISO() {
+    const h = new Date();
+    return fechaISO(h.getFullYear(), h.getMonth(), h.getDate());
+  }
+
+  _estadoHtml(mensaje, conBoton) {
+    return `<div class="as-wrap"><section class="as-card"><p class="as-note">${esc(mensaje)}</p>${
+      conBoton ? '<button type="button" class="btn btn-secondary as-today" data-as-action="reload">Reintentar</button>' : ''
+    }</section></div>`;
+  }
+
+  async _json(url) {
+    const res = await fetch(url, { credentials: 'same-origin', cache: 'no-store' });
+    let datos = null;
+    try {
+      datos = await res.json();
+    } catch {
+      datos = null;
+    }
+    if (!res.ok || !datos || datos.ok !== true) {
+      throw new Error((datos && datos.error) || `Error ${res.status}`);
+    }
+    return datos;
+  }
+
+  async _iniciar() {
+    this.container.innerHTML = this._estadoHtml('Cargando asistencias…', false);
+    try {
+      const data = await this._json(`${API}?meses=1`);
+      if (!Array.isArray(data.meses) || !data.meses.length) throw new Error('Sin meses de asistencia');
+      this.empleado = data.empleado || this.empleado;
+      this.meses = data.meses;
+      const hoy = new Date();
+      const keyHoy = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}`;
+      let idx = this.meses.indexOf(keyHoy);
+      if (idx < 0) idx = this.meses.length - 1;
+      this.mesIdx = idx;
+      this.diaSel = Math.min(hoy.getDate(), this._diasDelMes(idx));
+      this.error = '';
+      await this._cargarMes(idx);
+      this.render();
+      this._cargarRango();
+    } catch (err) {
+      this.error = err.message || 'Error';
+      this.container.innerHTML = this._estadoHtml(`No se pudo cargar la asistencia: ${this.error}`, true);
+    }
+  }
+
+  _claveMes(idx) {
+    return this.meses[idx] || '';
+  }
+
+  _anioMes(idx) {
+    const [y, m] = this._claveMes(idx).split('-').map(Number);
+    return { y, m: m - 1 };
   }
 
   _diasDelMes(idx) {
-    const mm = this.meses[idx];
-    return new Date(mm.y, mm.m + 1, 0).getDate();
+    const { y, m } = this._anioMes(idx);
+    return new Date(y, m + 1, 0).getDate();
   }
 
-  _irHoy() {
-    const hoy = new Date();
-    let idx = this.meses.findIndex((mm) => mm.y === hoy.getFullYear() && mm.m === hoy.getMonth());
-    if (idx < 0) idx = this.meses.length - 1;
+  _labelMes(idx) {
+    const { y, m } = this._anioMes(idx);
+    return `${capitalizar(MESES[m])} ${y}`;
+  }
+
+  async _cargarMes(idx, forzar = false) {
+    const key = this._claveMes(idx);
+    if (!key) return;
+    if (this.cache.has(key) && !forzar) return;
+    this.loading.add(key);
+    try {
+      const data = await this._json(`${API}?mes=${encodeURIComponent(key)}`);
+      if (!Array.isArray(data.dias)) throw new Error('Mes inválido');
+      this.cache.set(key, data.dias);
+      this.error = '';
+    } finally {
+      this.loading.delete(key);
+    }
+  }
+
+  _mesesDelRango() {
+    let desde = 9;
+    if (this.rango === 'sem') desde = 6;
+    else if (this.rango === 'year') desde = 0;
+    const out = [];
+    for (let m = desde; m < 12; m++) out.push(`2026-${String(m + 1).padStart(2, '0')}`);
+    return out;
+  }
+
+  async _cargarRango() {
+    const keys = this._mesesDelRango().filter((k) => this.meses.includes(k) && !this.cache.has(k));
+    for (const key of keys) {
+      const idx = this.meses.indexOf(key);
+      try {
+        await this._cargarMes(idx);
+      } catch (err) {
+        this.error = err.message || 'Error';
+      }
+    }
+    if (keys.length && this.meses.length && this.cache.has(this._claveMes(this.mesIdx))) {
+      this.render();
+    }
+  }
+
+  async _abrirMes(idx) {
+    if (idx < 0 || idx >= this.meses.length) return;
     this.mesIdx = idx;
-    this.diaSel = Math.min(hoy.getDate(), this._diasDelMes(idx));
     this.filtro = null;
+    const key = this._claveMes(idx);
+    if (!this.cache.has(key)) {
+      this.diaSel = 1;
+      this.render();
+      try {
+        await this._cargarMes(idx);
+      } catch (err) {
+        this.error = err.message || 'Error';
+      }
+      this.render();
+      return;
+    }
+    const hoy = new Date();
+    const { y, m } = this._anioMes(idx);
+    this.diaSel = (hoy.getFullYear() === y && hoy.getMonth() === m)
+      ? Math.min(hoy.getDate(), this._diasDelMes(idx))
+      : 1;
     this.render();
+  }
+
+  async _consultarMes() {
+    const idx = this.mesIdx;
+    const key = this._claveMes(idx);
+    this.error = '';
+    this.render();
+    try {
+      await this._cargarMes(idx, true);
+      this.diaSel = Math.min(this.diaSel, this._diasDelMes(idx));
+    } catch (err) {
+      this.error = err.message || 'Error';
+    }
+    if (key) this.render();
   }
 
   _onClick(e) {
     const btn = e.target.closest('button');
     if (!btn || !this.container.contains(btn)) return;
     const action = btn.dataset.asAction;
-    if (action === 'prev' || action === 'next') {
-      const next = this.mesIdx + (action === 'prev' ? -1 : 1);
-      if (next < 0 || next >= this.meses.length) return;
-      this.mesIdx = next;
-      this.filtro = null;
-      const mm = this.meses[next];
-      const hoy = new Date();
-      this.diaSel = (hoy.getFullYear() === mm.y && hoy.getMonth() === mm.m)
-        ? Math.min(hoy.getDate(), this._diasDelMes(next))
-        : 1;
-      this.render();
-      return;
-    }
+    if (action === 'prev') { this._abrirMes(this.mesIdx - 1); return; }
+    if (action === 'next') { this._abrirMes(this.mesIdx + 1); return; }
+    if (action === 'refresh') { this._consultarMes(); return; }
+    if (action === 'reload') { this._iniciar(); return; }
     if (action === 'today') {
-      this._irHoy();
+      const hoy = new Date();
+      const keyHoy = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}`;
+      let idx = this.meses.indexOf(keyHoy);
+      if (idx < 0) idx = this.meses.length - 1;
+      this._abrirMes(idx);
       return;
     }
     if (btn.dataset.asFilter) {
@@ -231,35 +330,70 @@ export class AsistenciaView {
     if (btn.dataset.asRange) {
       this.rango = btn.dataset.asRange;
       this.render();
+      this._cargarRango();
       return;
     }
     if (btn.dataset.asFecha) {
       const readout = this.container.querySelector('#as-readout');
-      if (readout) readout.textContent = this._lecturaBloque(btn.dataset.asFecha);
+      const dia = this._diaDesdeCache(btn.dataset.asFecha);
+      if (readout && dia) {
+        const mete = dia.marcas.length ? ` (${hhmm(dia.marcas[0])})` : '';
+        const corte = desfaseCorte(dia.d) ? ' · Corte' : '';
+        readout.textContent = `${dia.d} ${MESES_CORTOS[dia.m]} · ${META[dia.status]}${mete}${corte}`;
+      }
     }
   }
 
-  _lecturaBloque(fecha) {
-    const dia = diaDe(fecha);
-    const mete = dia.marcas.length ? ` (${hhmm(dia.marcas[0])})` : '';
-    const corte = desfaseCorte(dia.d) ? ' · Corte' : '';
-    return `${dia.d} ${MESES_CORTOS[dia.m]} · ${META[dia.status]}${mete}${corte}`;
+  _diaDesdeCache(fecha) {
+    const key = fecha.slice(0, 7);
+    const dias = this.cache.get(key);
+    if (!dias) return analizarDia(fecha, null, this._hoyISO());
+    const reg = dias.find((x) => x.f === fecha) || null;
+    return analizarDia(fecha, reg, this._hoyISO());
+  }
+
+  _bloques() {
+    const bloques = [];
+    for (const key of this._mesesDelRango()) {
+      const [y, m] = key.split('-').map(Number);
+      const totalDias = new Date(y, m, 0).getDate();
+      const dias = this.meses.includes(key) ? this.cache.get(key) : null;
+      const mapa = dias ? new Map(dias.map((x) => [x.f, x])) : null;
+      for (let d = 1; d <= totalDias; d++) {
+        const fecha = fechaISO(y, m - 1, d);
+        const dia = analizarDia(fecha, mapa ? mapa.get(fecha) || null : null, this._hoyISO());
+        const corte = desfaseCorte(d);
+        const clases = ['as-block', this.rango === 'year' ? 'as-block-sm' : '', `as-block-${dia.status}`];
+        if (corte && dia.status !== 'nodata') clases.push('as-block-cutoff');
+        bloques.push(`<button type="button" class="${clases.filter(Boolean).join(' ')}" data-as-fecha="${fecha}" aria-label="${esc(`${d} ${MESES_CORTOS[m - 1]}: ${META[dia.status]}`)}" title="${esc(`${d} ${MESES_CORTOS[m - 1]} · ${META[dia.status]}`)}"></button>`);
+      }
+    }
+    return bloques.join('');
   }
 
   render() {
-    const mes = this.meses[this.mesIdx];
-    const diasMes = this._diasDelMes(this.mesIdx);
+    if (!this.meses.length) return;
+    const idx = this.mesIdx;
+    const key = this._claveMes(idx);
+    const { y, m } = this._anioMes(idx);
+    const diasMes = this._diasDelMes(idx);
+    const hoyISO = this._hoyISO();
+    const cargando = this.loading.has(key);
+    const diasCache = this.cache.get(key);
+    const mapa = diasCache ? new Map(diasCache.map((x) => [x.f, x])) : null;
+
     const dias = [];
     const conteo = { ontime: 0, late: 0, absent: 0 };
     for (let d = 1; d <= diasMes; d++) {
-      const dia = diaDe(fechaISO(mes.y, mes.m, d));
+      const fecha = fechaISO(y, m, d);
+      const dia = analizarDia(fecha, mapa ? mapa.get(fecha) || null : null, hoyISO);
       dias.push(dia);
       if (conteo[dia.status] !== undefined) conteo[dia.status]++;
     }
     const total = conteo.ontime + conteo.late + conteo.absent;
     const pct = total > 0 ? Math.round((conteo.ontime / total) * 100) : 0;
 
-    const primerDow = (new Date(mes.y, mes.m, 1).getDay() + 6) % 7;
+    const primerDow = new Date(y, m, 1).getDay();
     const celdas = [];
     for (let i = 0; i < primerDow; i++) celdas.push('<span class="as-cell as-spacer" aria-hidden="true"></span>');
     for (const dia of dias) {
@@ -270,18 +404,16 @@ export class AsistenciaView {
       if (esSel) clases.push('as-selected');
       else if (corte) clases.push('as-cutoff');
       if (atenuada) clases.push('as-dim');
-      const aria = `${dia.d} de ${MESES[mes.m]}: ${META[dia.status]}${corte ? ` (${corte})` : ''}`;
+      const aria = `${dia.d} de ${MESES[m]}: ${META[dia.status]}${corte ? ` (${corte})` : ''}`;
       celdas.push(`<button type="button" class="${clases.join(' ')}" data-as-day="${dia.d}" aria-label="${esc(aria)}" aria-pressed="${esSel ? 'true' : 'false'}">${dia.d}</button>`);
     }
 
-    const sel = diaDe(fechaISO(mes.y, mes.m, this.diaSel));
+    const sel = dias[Math.min(Math.max(this.diaSel, 1), diasMes) - 1];
     const pill = desfaseCorte(sel.d);
     const marcas = detalleMarcas(sel);
-    const punctual = ['<span class="as-punch-label">Entrada</span><span class="as-punch-time">%T%</span>',
-      '<span class="as-punch-label">Salida comida</span><span class="as-punch-time">%T%</span>',
-      '<span class="as-punch-label">Regreso comida</span><span class="as-punch-time">%T%</span>',
-      '<span class="as-punch-label">Salida</span><span class="as-punch-time">%T%</span>']
-      .map((tpl, i) => tpl.replace('%T%', esc(marcas[i]))).join('');
+    const punches = ['Entrada', 'Salida comida', 'Regreso comida', 'Salida'].map((rotulo, i) =>
+      `<div class="as-punch"><span class="as-punch-label">${rotulo}</span><span class="as-punch-time">${esc(marcas[i])}</span></div>`
+    ).join('');
 
     const chips = [['ontime', 'A tiempo'], ['late', 'Tarde'], ['absent', 'No asistió']].map(([clave, texto]) => {
       const activo = this.filtro === clave;
@@ -298,54 +430,43 @@ export class AsistenciaView {
       return `<button type="button" class="as-range${activo ? ' as-range-active' : ''}" data-as-range="${clave}" aria-pressed="${activo ? 'true' : 'false'}">${texto}</button>`;
     }).join('');
 
-    let startMonth = 9;
     let subtitulo = 'Bloques diarios · Trimestre oct–dic 2026';
-    if (this.rango === 'sem') {
-      startMonth = 6;
-      subtitulo = 'Bloques diarios · Semestre jul–dic 2026';
-    } else if (this.rango === 'year') {
-      startMonth = 0;
-      subtitulo = 'Bloques diarios · Año completo 2026';
-    }
-    const bloques = [];
-    for (let mIdx = startMonth; mIdx < 12; mIdx++) {
-      const totalDias = new Date(2026, mIdx + 1, 0).getDate();
-      for (let d = 1; d <= totalDias; d++) {
-        const fecha = fechaISO(2026, mIdx, d);
-        const dia = diaDe(fecha);
-        const corte = desfaseCorte(d);
-        const clases = ['as-block', this.rango === 'year' ? 'as-block-sm' : '', `as-block-${dia.status}`];
-        if (corte && dia.status !== 'nodata') clases.push('as-block-cutoff');
-        bloques.push(`<button type="button" class="${clases.filter(Boolean).join(' ')}" data-as-fecha="${fecha}" aria-label="${esc(`${d} ${MESES_CORTOS[mIdx]}: ${META[dia.status]}`)}" title="${esc(`${d} ${MESES_CORTOS[mIdx]} · ${META[dia.status]}`)}"></button>`);
-      }
-    }
+    if (this.rango === 'sem') subtitulo = 'Bloques diarios · Semestre jul–dic 2026';
+    else if (this.rango === 'year') subtitulo = 'Bloques diarios · Año completo 2026';
 
-    const deshabilitarPrev = this.mesIdx === 0 ? ' disabled' : '';
-    const deshabilitarNext = this.mesIdx === this.meses.length - 1 ? ' disabled' : '';
+    const deshabilitarPrev = idx === 0 ? ' disabled' : '';
+    const deshabilitarNext = idx === this.meses.length - 1 ? ' disabled' : '';
 
     this.container.innerHTML = `
       <div class="as-wrap">
         <header class="as-head">
           <div>
             <h2 class="as-title">Asistencia</h2>
-            <p class="as-sub">Empleado ${esc(ASISTENCIAS.empleado)} · datos GTH del ${esc(ASISTENCIAS.inicio)} al ${esc(ASISTENCIAS.fin)}</p>
+            <p class="as-sub">Empleado ${esc(this.empleado)} · datos GTH por mes (se consultan bajo demanda)</p>
           </div>
           <button type="button" class="btn btn-secondary as-today" data-as-action="today">Hoy</button>
         </header>
+
+        ${this.error ? `<p class="as-error" role="alert">${esc(this.error)}</p>` : ''}
 
         <section class="as-card" aria-label="Calendario mensual de asistencia">
           <div class="as-card-head">
             <button type="button" class="as-icon-btn" data-as-action="prev" aria-label="Mes anterior"${deshabilitarPrev}>‹</button>
             <div class="as-month">
-              <h3 class="as-month-title">${esc(mes.label)}</h3>
-              <span class="as-rate" role="status">${pct}%</span>
+              <h3 class="as-month-title">${esc(this._labelMes(idx))}</h3>
+              <span class="as-rate" role="status">${cargando ? '…' : `${pct}%`}</span>
             </div>
             <button type="button" class="as-icon-btn" data-as-action="next" aria-label="Mes siguiente"${deshabilitarNext}>›</button>
           </div>
 
           <div class="as-filters" role="group" aria-label="Filtrar por estado">${chips}</div>
 
-          <div class="as-weekdays" aria-hidden="true">${DIAS_SEMANA.map((d, i) => `<span>${d}</span>`).join('')}</div>
+          <button type="button" class="as-consultar" data-as-action="refresh"${cargando ? ' disabled' : ''}>${cargando ? 'Consultando…' : '↻ Consultar mes'}</button>
+
+          ${!diasCache && !cargando ? '<p class="as-note">Sin datos cargados para este mes.</p>' : ''}
+          ${cargando && !diasCache ? '<p class="as-note">Cargando mes…</p>' : ''}
+
+          <div class="as-weekdays" aria-hidden="true">${LETRAS_SEMANA.map((d) => `<span>${d}</span>`).join('')}</div>
           <div class="as-grid" role="grid" aria-label="Días del mes">${celdas.join('')}</div>
         </section>
 
@@ -359,7 +480,7 @@ export class AsistenciaView {
             </span>
           </div>
           <p class="as-note">${esc(sel.nota)}</p>
-          <div class="as-punches">${punctual}</div>
+          <div class="as-punches">${punches}</div>
         </section>
 
         <section class="as-card" aria-label="Mapa global de asistencia">
@@ -370,7 +491,7 @@ export class AsistenciaView {
             </div>
             <div class="as-ranges" role="group" aria-label="Rango del mapa">${rangos}</div>
           </div>
-          <div class="as-defrag" role="grid" aria-label="Bloques condensados de asistencia">${bloques.join('')}</div>
+          <div class="as-defrag" role="grid" aria-label="Bloques condensados de asistencia">${this._bloques()}</div>
           <p class="as-readout" id="as-readout">Toca un bloque para ver el detalle.</p>
           <div class="as-legend">
             <span><i class="as-dot as-dot-ontime"></i>A tiempo</span>
@@ -381,7 +502,7 @@ export class AsistenciaView {
           </div>
         </section>
 
-        <p class="as-foot">Cortes de nómina (según avisos de Nóminas): descarga de incidencias los días 7 y 23 de cada mes a las 10:30 h; el día anterior (6 y 22) es el último para capturar, corregir o aprobar incidencias. Actualizaciones tras la descarga: 8:10, 11:10, 14:10, 17:10 y 20:10 h. Desde el 01/12/2026 Nóminas ya no captura incidencias ni modifica horarios, y lo no aprobado en tiempo no se reintegra.</p>
+        <p class="as-foot">Cortes de nómina (según avisos de Nóminas): descarga de incidencias los días 7 y 23 de cada mes a las 10:30 h; el día anterior (6 y 22) es el último para capturar, corregir o aprobar incidencias. Actualizaciones tras la descarga: 8:10, 11:10, 14:10, 17:10 y 20:10 h. Descanso cada 2 semanas; el último fue el 19 de diciembre. Desde el 01/12/2026 Nóminas ya no captura incidencias ni modifica horarios, y lo no aprobado en tiempo no se reintegra.</p>
       </div>`;
   }
 }
