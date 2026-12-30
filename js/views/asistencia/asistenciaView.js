@@ -1,4 +1,4 @@
-import { esc } from '../helpers.js';
+import { esc } from '../../helpers.js';
 import { ASISTENCIAS } from './asistenciaData.js';
 
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
