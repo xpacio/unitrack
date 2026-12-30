@@ -145,9 +145,9 @@ export class AsistenciaView {
     this.container = document.getElementById('view-asistencias');
     this.cache = new Map();
     this.loading = new Set();
-    this.empleado = '13010';
-    this.meses = [];
-    this.mesIdx = 0;
+    this.empleado = '';
+    this.meses = this._listaMeses();
+    this.mesIdx = this.meses.length - 1;
     this.diaSel = 1;
     this.filtro = null;
     this.rango = 'trim';
@@ -156,19 +156,69 @@ export class AsistenciaView {
     this._iniciar();
   }
 
+  _listaMeses() {
+    const hoy = new Date();
+    const out = [];
+    for (let i = 5; i >= 0; i--) {
+      const d = new Date(hoy.getFullYear(), hoy.getMonth() - i, 1);
+      out.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
+    }
+    return out;
+  }
+
+  _creds() {
+    try {
+      const raw = localStorage.getItem('unitrack_gth_creds');
+      if (!raw) return null;
+      const c = JSON.parse(raw);
+      if (!c || !c.usuario || !c.clave) return null;
+      return c;
+    } catch {
+      return null;
+    }
+  }
+
   _hoyISO() {
     const h = new Date();
     return fechaISO(h.getFullYear(), h.getMonth(), h.getDate());
   }
 
-  _estadoHtml(mensaje, conBoton) {
-    return `<div class="as-wrap"><section class="as-card"><p class="as-note">${esc(mensaje)}</p>${
-      conBoton ? '<button type="button" class="btn btn-secondary as-today" data-as-action="reload">Reintentar</button>' : ''
-    }</section></div>`;
+  _estadoHtml(mensaje, conReintentar = true) {
+    return `<div class="as-wrap"><section class="as-card">
+      <p class="as-note">${esc(mensaje)}</p>
+      <div class="as-login-actions">
+        ${conReintentar ? '<button type="button" class="btn btn-secondary as-today" data-as-action="reload">Reintentar</button>' : ''}
+        <button type="button" class="btn btn-secondary as-today" data-as-action="logout-gth">Cambiar credenciales</button>
+      </div>
+    </section></div>`;
   }
 
-  async _json(url) {
-    const res = await fetch(url, { credentials: 'same-origin', cache: 'no-store' });
+  _renderLogin(mensaje = '') {
+    const c = this._creds();
+    this.container.innerHTML = `<div class="as-wrap"><section class="as-card">
+      <h2 class="as-title">Asistencia GTH</h2>
+      <p class="as-note">${esc(mensaje || 'Ingresa tu usuario y contraseña de GTH. Se guardan solo en este navegador y se envían a tu propio servidor para consultar los marcajes del mes.')}</p>
+      <label class="as-field"><span>Usuario GTH</span>
+        <input id="as-gth-user" type="text" autocomplete="username" value="${esc(c ? c.usuario : '')}">
+      </label>
+      <label class="as-field"><span>Contraseña GTH</span>
+        <input id="as-gth-pass" type="password" autocomplete="current-password" value="${esc(c ? c.clave : '')}">
+      </label>
+      <div class="as-login-actions">
+        <button type="button" class="btn btn-primary as-today" data-as-action="save-creds">Guardar y consultar</button>
+      </div>
+    </section></div>`;
+  }
+
+  async _pedirMes(mes) {
+    const creds = this._creds();
+    if (!creds) throw new Error('Credenciales GTH requeridas');
+    const res = await fetch(API, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-Unitrack-Asistencia': '1' },
+      body: JSON.stringify({ usuario: creds.usuario, clave: creds.clave, mes }),
+    });
     let datos = null;
     try {
       datos = await res.json();
@@ -176,31 +226,30 @@ export class AsistenciaView {
       datos = null;
     }
     if (!res.ok || !datos || datos.ok !== true) {
-      throw new Error((datos && datos.error) || `Error ${res.status}`);
+      const err = new Error((datos && datos.error) || `Error ${res.status}`);
+      err.status = res.status;
+      throw err;
     }
     return datos;
   }
 
   async _iniciar() {
-    this.container.innerHTML = this._estadoHtml('Cargando asistencias…', false);
+    if (!this._creds()) {
+      this._renderLogin();
+      return;
+    }
+    this.container.innerHTML = this._estadoHtml('Consultando GTH…', false);
+    this.error = '';
+    this.cache.clear();
+    const hoy = new Date();
+    this.mesIdx = this.meses.length - 1;
+    this.diaSel = Math.min(hoy.getDate(), this._diasDelMes(this.mesIdx));
     try {
-      const data = await this._json(`${API}?meses=1`);
-      if (!Array.isArray(data.meses) || !data.meses.length) throw new Error('Sin meses de asistencia');
-      this.empleado = data.empleado || this.empleado;
-      this.meses = data.meses;
-      const hoy = new Date();
-      const keyHoy = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}`;
-      let idx = this.meses.indexOf(keyHoy);
-      if (idx < 0) idx = this.meses.length - 1;
-      this.mesIdx = idx;
-      this.diaSel = Math.min(hoy.getDate(), this._diasDelMes(idx));
-      this.error = '';
-      await this._cargarMes(idx);
+      await this._cargarMes(this.mesIdx);
       this.render();
-      this._cargarRango();
     } catch (err) {
       this.error = err.message || 'Error';
-      this.container.innerHTML = this._estadoHtml(`No se pudo cargar la asistencia: ${this.error}`, true);
+      this.container.innerHTML = this._estadoHtml(`No se pudo consultar GTH: ${this.error}`);
     }
   }
 
@@ -229,9 +278,10 @@ export class AsistenciaView {
     if (this.cache.has(key) && !forzar) return;
     this.loading.add(key);
     try {
-      const data = await this._json(`${API}?mes=${encodeURIComponent(key)}`);
-      if (!Array.isArray(data.dias)) throw new Error('Mes inválido');
+      const data = await this._pedirMes(key);
+      if (!Array.isArray(data.dias)) throw new Error('Respuesta de GTH inválida');
       this.cache.set(key, data.dias);
+      this.empleado = data.empleado || this.empleado;
       this.error = '';
     } finally {
       this.loading.delete(key);
@@ -245,21 +295,6 @@ export class AsistenciaView {
     const out = [];
     for (let m = desde; m < 12; m++) out.push(`2026-${String(m + 1).padStart(2, '0')}`);
     return out;
-  }
-
-  async _cargarRango() {
-    const keys = this._mesesDelRango().filter((k) => this.meses.includes(k) && !this.cache.has(k));
-    for (const key of keys) {
-      const idx = this.meses.indexOf(key);
-      try {
-        await this._cargarMes(idx);
-      } catch (err) {
-        this.error = err.message || 'Error';
-      }
-    }
-    if (keys.length && this.meses.length && this.cache.has(this._claveMes(this.mesIdx))) {
-      this.render();
-    }
   }
 
   async _abrirMes(idx) {
@@ -308,6 +343,28 @@ export class AsistenciaView {
     if (action === 'next') { this._abrirMes(this.mesIdx + 1); return; }
     if (action === 'refresh') { this._consultarMes(); return; }
     if (action === 'reload') { this._iniciar(); return; }
+    if (action === 'save-creds') {
+      const usuario = (this.container.querySelector('#as-gth-user')?.value || '').trim();
+      const clave = this.container.querySelector('#as-gth-pass')?.value || '';
+      if (!usuario || !clave) {
+        this._renderLogin('Usuario y contraseña requeridos.');
+        return;
+      }
+      try {
+        localStorage.setItem('unitrack_gth_creds', JSON.stringify({ usuario, clave }));
+      } catch {
+        this._renderLogin('No se pudieron guardar las credenciales en este navegador.');
+        return;
+      }
+      this._iniciar();
+      return;
+    }
+    if (action === 'logout-gth') {
+      try { localStorage.removeItem('unitrack_gth_creds'); } catch { /* sin almacenamiento */ }
+      this.cache.clear();
+      this._renderLogin();
+      return;
+    }
     if (action === 'today') {
       const hoy = new Date();
       const keyHoy = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}`;
@@ -330,7 +387,6 @@ export class AsistenciaView {
     if (btn.dataset.asRange) {
       this.rango = btn.dataset.asRange;
       this.render();
-      this._cargarRango();
       return;
     }
     if (btn.dataset.asFecha) {
@@ -442,9 +498,12 @@ export class AsistenciaView {
         <header class="as-head">
           <div>
             <h2 class="as-title">Asistencia</h2>
-            <p class="as-sub">Empleado ${esc(this.empleado)} · datos GTH por mes (se consultan bajo demanda)</p>
+            <p class="as-sub">${this.empleado ? `Empleado ${esc(this.empleado)} · ` : ''}datos en vivo de GTH, un mes a la vez</p>
           </div>
-          <button type="button" class="btn btn-secondary as-today" data-as-action="today">Hoy</button>
+          <div class="as-login-actions">
+            <button type="button" class="btn btn-secondary as-today" data-as-action="today">Hoy</button>
+            <button type="button" class="btn btn-secondary as-today" data-as-action="logout-gth">Credenciales</button>
+          </div>
         </header>
 
         ${this.error ? `<p class="as-error" role="alert">${esc(this.error)}</p>` : ''}
@@ -502,7 +561,7 @@ export class AsistenciaView {
           </div>
         </section>
 
-        <p class="as-foot">Cortes de nómina (según avisos de Nóminas): descarga de incidencias los días 7 y 23 de cada mes a las 10:30 h; el día anterior (6 y 22) es el último para capturar, corregir o aprobar incidencias. Actualizaciones tras la descarga: 8:10, 11:10, 14:10, 17:10 y 20:10 h. Descanso cada 2 semanas; el último fue el 19 de diciembre. Desde el 01/12/2026 Nóminas ya no captura incidencias ni modifica horarios, y lo no aprobado en tiempo no se reintegra.</p>
+        <p class="as-foot">Datos consultados en vivo desde GTH con tus credenciales. Cortes de nómina (según avisos de Nóminas): descarga de incidencias los días 7 y 23 de cada mes a las 10:30 h; el día anterior (6 y 22) es el último para capturar, corregir o aprobar incidencias. Actualizaciones tras la descarga: 8:10, 11:10, 14:10, 17:10 y 20:10 h. Descanso cada 2 semanas; el último fue el 19 de diciembre. Desde el 01/12/2026 Nóminas ya no captura incidencias ni modifica horarios, y lo no aprobado en tiempo no se reintegra.</p>
       </div>`;
   }
 }
