@@ -51,6 +51,7 @@ const VIEW_LOADERS = {
   timeline: { load: () => import('./views/timelineView.js'), exportName: 'TimelineView' },
   finanzas: { load: () => import('./views/finanzaView.js'), exportName: 'FinanzaView' },
   alarmas: { load: () => import('./views/alarmView.js'), exportName: 'AlarmView' },
+  asistencias: { load: () => import('./views/asistencia/asistenciaView.js'), exportName: 'AsistenciaView' },
 };
 const viewPromises = {};
 let viewSwitchToken = 0;
