@@ -296,6 +296,24 @@ export function montoGastoArbol(store, item, vistos = new Set()) {
   return redondear(propioGasto(item) + hijos.reduce((s, k) => s + montoGastoArbol(store, k, vistos), 0));
 }
 
+// Movimientos de cuenta de banco (hijos internos de una cuenta).
+export function esMovimientoCuenta(item) {
+  return !!item && item.type === 'cuenta_movimiento';
+}
+
+// Saldo calculado de una cuenta: saldo inicial (monto) + ingresos - retiros.
+export function calcularSaldoCuenta(cuenta, movimientos = []) {
+  const inicial = Number(cuenta?.monto) || 0;
+  const saldo = (Array.isArray(movimientos) ? movimientos : []).reduce((total, mov) => {
+    if (!esMovimientoCuenta(mov)) return total;
+    const monto = Math.abs(Number(mov.monto) || 0);
+    if (mov.estado === 'ingreso') return total + monto;
+    if (mov.estado === 'retiro') return total - monto;
+    return total;
+  }, inicial);
+  return redondear(saldo);
+}
+
 export const ITEM_TYPES = {
   TASK: 'task',
   NOTE: 'note',
@@ -340,6 +358,7 @@ export const TYPE_LABELS = {
   task: 'Tarea', note: 'Nota', event: 'Evento',
   suscripcion: 'Suscripción', gasto: 'Gasto', ahorro: 'Ahorro', carpeta: 'Carpeta',
   inversion: 'Inversión', inversion_movimiento: 'Movimiento de inversión', inversion_valoracion: 'Valoración',
+  cuenta_banco: 'Cuenta de banco', cuenta_movimiento: 'Movimiento de cuenta',
 };
 
 const _icons = {
@@ -352,6 +371,8 @@ const _icons = {
   carpeta: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2v11z"/></svg>',
   'carpeta-open': '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19a2 2 0 0 1 -2 -2v-10a2 2 0 0 1 2 -2h4l3 3h7a2 2 0 0 1 2 2v1"/><path d="M17 22h-10a2 2 0 0 1 -2 -2v-4l-1 -6h16l-1.333 4h-2.667a3 3 0 0 0 -3 3v2a3 3 0 0 0 3 3z"/></svg>',
   inversion: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14c0 1.657 2.686 3 6 3s6 -1.343 6 -3s-2.686 -3 -6 -3s-6 1.343 -6 3" /><path d="M9 14v4c0 1.656 2.686 3 6 3s6 -1.344 6 -3v-4" /><path d="M3 6c0 1.072 1.144 2.062 3 2.598s4.144 .536 6 0c1.856 -.536 3 -1.526 3 -2.598c0 -1.072 -1.144 -2.062 -3 -2.598s-4.144 -.536 -6 0c-1.856 .536 -3 1.526 -3 2.598" /><path d="M3 6v10c0 .888 .772 1.45 2 2" /><path d="M3 11c0 .888 .772 1.45 2 2" /></svg>',
+  cuenta_banco: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21l18 0" /><path d="M3 10l18 0" /><path d="M5 6l7 -3l7 3" /><path d="M4 10l0 11" /><path d="M20 10l0 11" /><path d="M8 14l0 3" /><path d="M12 14l0 3" /><path d="M16 14l0 3" /></svg>',
+  cuenta_movimiento: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17l-2 -2l2 -2" /><path d="M5 15h14" /><path d="M17 7l2 2l-2 2" /><path d="M19 9h-14" /></svg>',
 };
 
 export function getTypeIcon(type) {

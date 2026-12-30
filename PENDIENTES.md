@@ -1,6 +1,6 @@
 # UniTrack — pendientes y plan de trabajo
 
-Actualizado: 2026-12-26. Base del plan: `e7146b9 feat(ui): pantalla de carga inicial y ocultar botón de captura rápida`; últimos commits: `2c70a95` (tags), `6330176` (carga diferida), `e745729` (archivo), `2364e74` (inversiones). Estado: los 4 puntos están implementados y el loader se sustituyó por una línea bajo el nav.
+Actualizado: 2026-12-30. Base del plan: `e7146b9 feat(ui): pantalla de carga inicial y ocultar botón de captura rápida`; últimos commits: `2c70a95` (tags), `6330176` (carga diferida), `e745729` (archivo), `2364e74` (inversiones). Estado: los puntos 1-4 están implementados; el punto 5 (cuentas de banco) está implementado en el árbol de trabajo y pendiente de commit; el loader se sustituyó por una línea bajo el nav.
 
 Este archivo conserva el análisis y las decisiones propuestas para no depender del historial de la conversación. Cuando se implemente un punto, mover el resultado a `AGENTS.md` y marcar aquí lo que siga pendiente.
 
@@ -114,6 +114,7 @@ Este archivo conserva el análisis y las decisiones propuestas para no depender 
 - 2026-12-26: corregido el falso «Atrasado» en Timeline: el conteo ahora es por días calendario (`calcularEstadoTimeline` en `helpers.js`) y respeta estado de tarea (`Completada`, `En curso`, `Pausada`); una tarea pendiente solo es `Atrasada` si su `fecha_fin` venció. Tipo correcto para Suscripción y Gasto; gastos pagados y pagos vencidos con etiquetas propias.
 - 2026-12-26: corregido fallo al guardar inversiones: `items.type` era `VARCHAR(10)` y los tipos `inversion_movimiento`/`inversion_valoracion` (20) provocaban 500 en sync. `migration.sql` amplía `items.type` a `VARCHAR(32)` y `items_finanza.id` a `VARCHAR(64)`; migración aplicada en producción.
 - 2026-12-27: Finanzas e Inversiones convertidos en acordeones exclusivos: Inversiones arriba (cerrado por defecto, con `+ Nueva inversión` en el encabezado) y Finanzas abajo (abierto por defecto, con resumen, suscripciones, gastos y ahorros). Abrir uno cierra el otro para evitar scroll entre secciones.
+- 2026-12-30: resuelto el punto 5 (cuentas de banco): `cuenta_banco` con movimientos hijos `cuenta_movimiento`, saldo calculado (inicial + ingresos − retiros) con sobregiro bloqueado, migración `items_finanza.origen_id` + índice, soporte en `api/sync.php` y `Store`, gasto raíz pagado/suscripción pagada/aportes y retiros de inversión con selector de cuenta obligatorio, sección "Cuentas de banco" en Finanzas y reversión/limpieza de movimientos al editar o eliminar. Queda pendiente fase 2: transferencias entre cuentas.
 
 ## Análisis: productos de gasto (2026-12-27)
 
@@ -154,3 +155,39 @@ Solicitud: capturar productos por cantidad + costo total (ej. 50 g / 1.5 kg por 
 2. `D3`/`U2`/`U3`: índice local perezoso de productos + autocompletado de nombre y precios frecuentes, reutilizable en alta y recompra.
 3. `U4`: formulario de recompra precargado con precio editable.
 4. `V1`: inputs numéricos vacíos con placeholder y validación de vacíos.
+
+## 5. Cuentas de banco — RESUELTO (2026-12-30)
+
+### Resultado implementado
+
+- Datos: `cuenta_banco` (nombre en `title`, banco en `content`, `monto` = saldo inicial, estado `activa`, sin prioridad) con hijos internos `cuenta_movimiento` (`estado` `ingreso`/`retiro`, `monto` > 0, `fecha_inicio`, `title` = referencia, `origen_id` = ítem que lo generó). Sin tablas nuevas: reutiliza `items`/`items_finanza`.
+- Saldo calculado: `calcularSaldoCuenta()` (`helpers.js`) y `Store.saldoCuenta()` = saldo inicial + ingresos − retiros. El sobregiro está bloqueado: la operación lanza error antes de mutar nada.
+- Migración aplicada en dev: `items_finanza.origen_id VARCHAR(64) NULL` e índice `idx_items_finanza_origen` (verificado contra `information_schema` y `pg_indexes`).
+- `api/sync.php`: tipos `cuenta_banco`/`cuenta_movimiento` en `VALID_TYPES` y `$finanzaTypes`, estado `ingreso` en `VALID_ESTADOS`; validación por tipo (`cuenta_movimiento`: `ingreso`/`retiro` y `monto` > 0; `cuenta_banco`: `monto` ≥ 0); `origen_id` rechaza vacío o > 64; `origen_id` en upsert, `SELECT` y `formatItem`; el upsert de `items_finanza` solo corre si el de `items` aplicó fila.
+- Store: `getCuentasBanco`, `getCuentaMovimientos`, `getMovimientoPorOrigen`, `crearCuenta`, `registrarMovimientoCuenta`, `eliminarMovimientoInversion`; `createItem(data)` con `cuentaId` local no enumerable y `update(item, estadoAnterior, {cuentaId})`, `paySubscription(item, {cuentaId})`, `crearInversion`/`registrarMovimientoInversion` con `cuentaId`.
+
+### Reglas aplicadas
+
+- Solo el gasto raíz pagado genera un retiro por `montoGastoArbol()`; los productos hijos no mueven cuenta. Pasar a pendiente, cambiar monto o cuenta, o eliminar revierte el movimiento.
+- Inversión: el aporte retira de la cuenta elegida y el retiro ingresa a la cuenta elegida; eliminar un movimiento de inversión revierte también el de cuenta.
+- `delete()` borra los `cuenta_movimiento` generados por lo eliminado, encola en post-orden (hijos y movimientos antes que padres) y bloquea quitar ingresos que dejen el saldo negativo.
+- `cuenta_movimiento` excluido de `Store.search()`; `cuenta_banco` abre Finanzas en búsqueda y tags.
+- UI: sección "Cuentas de banco" al inicio del acordeón Finanzas con alta, detalle con saldo/movimientos/origen, edición y ajustes manuales `+ Ingreso`/`− Retiro`; selector de cuenta obligatorio (si ya hay cuentas) en gasto raíz pagado, suscripción pagada y aportes/retiros de inversión; los productos hijos no lo piden.
+
+### Verificación
+
+- `php -l api/sync.php` y `node --check` en `js/store.js`, `js/helpers.js`, `js/app.js`, `js/components/itemForm.js`, `js/views/finanzaView.js`.
+- Pruebas Node: `/tmp/test_unitrack_cuentas.mjs` (`CUENTAS_OK`), `/tmp/test_unitrack_inversion.mjs` (`INVERSION_OK`), `/tmp/test_unitrack_changes.mjs` (`CAMBIOS_UNITRACK_OK`).
+- Auditoría: 7 hallazgos corregidos.
+
+### Pendiente (fase 2)
+
+- Transferencias entre cuentas.
+
+## Pendiente: préstamo simple sin intereses (2026-12-30)
+
+Solicitud del usuario: nuevo tipo de finanza para un préstamo simple sin intereses. Sin análisis ni implementación aún.
+
+## Pendiente: alarmas con sonido (2026-12-30)
+
+Requerimiento del usuario: alertas a ciertas horas con alarmas programables y un sonido que el usuario proporcionará para incluirlo en el proyecto. Sin análisis ni implementación aún.

@@ -90,3 +90,6 @@ CREATE INDEX IF NOT EXISTS idx_ocr_trabajos_user_estado ON ocr_trabajos(user_id,
 -- Unidad de medida y total capturado para productos gasto (opcionales; NULL conserva el comportamiento previo).
 ALTER TABLE items_finanza ADD COLUMN IF NOT EXISTS unidad VARCHAR(8) NULL;
 ALTER TABLE items_finanza ADD COLUMN IF NOT EXISTS total NUMERIC(12,2) NULL;
+
+ALTER TABLE items_finanza ADD COLUMN IF NOT EXISTS origen_id VARCHAR(64) NULL;
+CREATE INDEX IF NOT EXISTS idx_items_finanza_origen ON items_finanza(origen_id);

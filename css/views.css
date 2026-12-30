@@ -460,6 +460,45 @@
 .inv-action-form h4 { margin: 0 0 8px; font-size: 14px; }
 .inv-action-buttons { display: flex; gap: 8px; margin-top: 8px; }
 
+/* Cuentas de banco */
+.fz-cuenta-add { flex-shrink: 0; font-size: 12px; padding: 5px 10px; }
+.fz-cuenta-empty { font-size: 13px; color: var(--text-muted); margin: 0; }
+.fz-cuenta-mov-list { display: flex; flex-direction: column; gap: 4px; }
+.fz-cuenta-mov {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  font-size: 12px;
+  background: var(--surface-hover);
+  border-radius: var(--radius);
+}
+.fz-cuenta-mov-info { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.fz-cuenta-mov-title { font-size: 12px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fz-cuenta-mov-meta { display: flex; flex-wrap: wrap; gap: 6px; font-size: 11px; color: var(--text-muted); }
+.fz-cuenta-modal-msg { margin: 0 0 12px; font-size: 13px; color: var(--text-secondary); }
+.fz-form-error {
+  margin-top: 8px;
+  padding: 6px 8px;
+  font-size: 12px;
+  border-radius: var(--radius);
+  background: var(--danger-light, #fdecea);
+  color: var(--danger);
+}
+.fz-form-error[hidden] { display: none; }
+.fz-mini-del {
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 12px;
+  padding: 2px 4px;
+  border-radius: 4px;
+  line-height: 1;
+}
+.fz-mini-del:hover { color: var(--danger); background: var(--surface-active); }
+
 .fz-prod-table input[readonly] {
   background: var(--surface-hover);
   color: var(--text-secondary);

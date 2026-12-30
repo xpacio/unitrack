@@ -203,6 +203,12 @@ export class ItemForm {
       item.fecha_inicio = avanzarPeriodoSuscripcion(todayLocalStr(), item.periodicidad || 'mensual');
     }
     this.tags = [...(item.tags || [])];
+    const cuentasBanco = this.store.getCuentasBanco();
+    const cuentaActualId = data?.id && !this._esGastoHijo() ? (this.store.getMovimientoPorOrigen(data.id)?.parent_id || '') : '';
+    const cuentaPlaceholder = cuentasBanco.length > 0 ? 'Selecciona una cuenta' : 'Sin cuentas';
+    const cuentaOptions = cuentasBanco.map(c =>
+      `<option value="${escAttr(c.id)}" ${c.id === cuentaActualId ? 'selected' : ''}>${esc(c.title)}${c.content ? ` · ${esc(c.content)}` : ''}</option>`
+    ).join('');
 
     this.body.innerHTML = `
       <div class="panel-field">
@@ -283,6 +289,14 @@ export class ItemForm {
         </select>
         <div id="f-estado-buttons"></div>
       </div>
+      <div class="panel-field" id="f-cuenta-group" style="display:none;">
+        <label for="f-cuenta-select">Cuenta de banco</label>
+        <select id="f-cuenta-select"${cuentasBanco.length === 0 ? ' disabled' : ''}>
+          <option value="" ${cuentaActualId ? '' : 'selected'}>${cuentaPlaceholder}</option>
+          ${cuentaOptions}
+        </select>
+        ${cuentasBanco.length === 0 ? '<div id="f-cuenta-nota" style="margin-top:6px;font-size:12px;color:var(--text-secondary);">Crea una cuenta en Finanzas</div>' : ''}
+      </div>
       <div class="panel-field">
         <label>Contenido (Markdown)</label>
         <textarea id="f-content" rows="6" placeholder="Notas...">${esc(item.content || '')}</textarea>
@@ -301,6 +315,33 @@ export class ItemForm {
     this.updateVisibility(item.type);
     this.updateEstadoOptions(item);
     this.updateDateFields(item.type);
+    this.updateCuentaField();
+  }
+
+  _esGastoHijo() {
+    let parentId = this.parentId;
+    if (this.currentId) {
+      const actual = this.store.getById(this.currentId);
+      if (actual) parentId = actual.parent_id;
+    }
+    return !!parentId && this.store.getById(parentId)?.type === 'gasto';
+  }
+
+  updateCuentaField() {
+    const group = this.body.querySelector('#f-cuenta-group');
+    if (!group) return;
+    const type = this.body.querySelector('#f-type')?.value;
+    if (type === 'gasto') {
+      const estado = this.body.querySelector('#f-estado-buttons .estado-opt.selected')?.dataset.estado || 'pendiente';
+      group.style.display = estado === 'pagado' && !this._esGastoHijo() ? '' : 'none';
+      return;
+    }
+    if (type === 'suscripcion' && !this.currentId) {
+      const pago = this.body.querySelector('#f-estado-buttons .estado-opt.selected')?.dataset.pago || 'pendiente';
+      group.style.display = pago === 'pagado' ? '' : 'none';
+      return;
+    }
+    group.style.display = 'none';
   }
 
   updateEstadoOptions(item) {
@@ -396,12 +437,14 @@ export class ItemForm {
         if (per && !per.value) per.value = 'mensual';
       }
       this.updateDateFields(typeSel.value);
+      this.updateCuentaField();
     });
 
     const estadoSel = this.body.querySelector('#f-estado');
     if (estadoSel) {
       estadoSel.addEventListener('change', () => {
         this.updateDateFields(this.body.querySelector('#f-type').value);
+        this.updateCuentaField();
       });
     }
 
@@ -434,6 +477,7 @@ export class ItemForm {
           b.setAttribute('aria-checked', selected ? 'true' : 'false');
         });
         this.updateDateFields(this.body.querySelector('#f-type').value);
+        this.updateCuentaField();
         return;
       }
       if (e.target.id === 'f-prod-add') {
@@ -630,6 +674,33 @@ export class ItemForm {
       ? ''
       : this.body.querySelector('#f-fecha-fin').value;
 
+    const requiereCuenta = (type === 'gasto' && estadoSeleccionado === 'pagado' && !this._esGastoHijo())
+      || (esNuevaSuscripcion && pagoInicial === 'pagado');
+    let cuentaId = null;
+    if (requiereCuenta) {
+      const cuentasBanco = this.store.getCuentasBanco();
+      if (cuentasBanco.length > 0) {
+        cuentaId = this.body.querySelector('#f-cuenta-select')?.value || null;
+        if (!cuentaId) {
+          alert('Selecciona la cuenta de banco para registrar el pago');
+          logEvent('No se pudo guardar: selecciona la cuenta de banco para el pago.', 'error', 'item-form-error');
+          return;
+        }
+      }
+    }
+    if (!this.currentId && cuentaId && monto > 0) {
+      const cuenta = this.store.getById(cuentaId);
+      const saldo = cuenta ? this.store.saldoCuenta(cuentaId) : 0;
+      if (!cuenta || monto > saldo + 0.005) {
+        const mensaje = cuenta
+          ? `Saldo insuficiente en la cuenta "${cuenta.title}": disponible $${saldo.toFixed(2)}, se requiere $${monto.toFixed(2)}`
+          : 'Cuenta de banco no encontrada';
+        alert(mensaje);
+        logEvent(`No se pudo guardar: ${mensaje}`, 'error', 'item-form-error');
+        return;
+      }
+    }
+
     const base = {
       type,
       title,
@@ -646,63 +717,74 @@ export class ItemForm {
       acumulado: type === 'ahorro' ? parseFloat(this.body.querySelector('#f-acumulado').value) || 0 : 0,
     };
 
-    if (this.currentId) {
-      const existing = this.store.getById(this.currentId);
-      const estadoAnterior = existing.estado;
-      Object.assign(existing, base, { id: this.currentId });
-      this.store.update(existing, (type === 'gasto' || type === 'task') ? estadoAnterior : undefined);
-    } else {
-      const parent = createItem(base);
-      if (esNuevaSuscripcion && pagoInicial === 'pagado') {
-        // Prepago: el periodo inicial ya se pagó; se registra como gasto pagado.
-        const gastoInicial = createItem({
-          type: 'gasto',
-          title: `${parent.title} - Pago`,
-          content: `Pago de suscripción ${parent.title} - $${parent.monto}`,
-          monto: parent.monto,
-          fecha_inicio: todayLocalStr(),
-          tags: [...(parent.tags || [])],
-          estado: 'pagado',
-        });
-        this.store.batchAdd([parent, gastoInicial]);
-      } else if (type === 'gasto' && childrenData.length > 0) {
-        const children = childrenData.map(c => createItem({
-          type: 'gasto',
-          title: c.nombre,
-          content: '',
-          monto: c.unidad && c.total !== null ? c.total : redondear(c.cantidad * c.precio_unitario),
-          cantidad: c.cantidad,
-          precio_unitario: c.precio_unitario,
-          unidad: c.unidad,
-          total: c.total,
-          parent_id: parent.id,
-          fecha_inicio: parent.fecha_inicio,
-          fecha_fin: parent.estado === 'pagado' ? '' : parent.fecha_fin,
-          tags: parent.tags,
-          estado: parent.estado === 'pagado' ? 'pagado' : 'pendiente',
-        }));
-        this.store.batchAdd([parent, ...children]);
+    try {
+      if (this.currentId) {
+        const existing = this.store.getById(this.currentId);
+        const estadoAnterior = existing?.estado;
+        const updated = { ...existing, ...base, id: this.currentId };
+        this.store.update(updated, (type === 'gasto' || type === 'task') ? estadoAnterior : undefined, { cuentaId });
       } else {
-        this.store.add(parent);
+        const parent = createItem(type === 'gasto' && cuentaId ? { ...base, cuentaId } : base);
+        if (esNuevaSuscripcion && pagoInicial === 'pagado') {
+          // Prepago: el periodo inicial ya se pagó; se registra como gasto pagado.
+          const gastoInicial = createItem({
+            type: 'gasto',
+            title: `${parent.title} - Pago`,
+            content: `Pago de suscripción ${parent.title} - $${parent.monto}`,
+            monto: parent.monto,
+            fecha_inicio: todayLocalStr(),
+            tags: [...(parent.tags || [])],
+            estado: 'pagado',
+            ...(cuentaId ? { cuentaId } : {}),
+          });
+          this.store.batchAdd([parent, gastoInicial]);
+          if (cuentaId && monto > 0) this.store.update(gastoInicial, undefined, { cuentaId });
+        } else if (type === 'gasto' && childrenData.length > 0) {
+          const children = childrenData.map(c => createItem({
+            type: 'gasto',
+            title: c.nombre,
+            content: '',
+            monto: c.unidad && c.total !== null ? c.total : redondear(c.cantidad * c.precio_unitario),
+            cantidad: c.cantidad,
+            precio_unitario: c.precio_unitario,
+            unidad: c.unidad,
+            total: c.total,
+            parent_id: parent.id,
+            fecha_inicio: parent.fecha_inicio,
+            fecha_fin: parent.estado === 'pagado' ? '' : parent.fecha_fin,
+            tags: parent.tags,
+            estado: parent.estado === 'pagado' ? 'pagado' : 'pendiente',
+          }));
+          this.store.batchAdd([parent, ...children]);
+          if (cuentaId && monto > 0) this.store.update(parent, undefined, { cuentaId });
+        } else {
+          this.store.add(parent);
+          if (type === 'gasto' && cuentaId && monto > 0) this.store.update(parent, undefined, { cuentaId });
+        }
+        if (type === 'gasto' && this._ocr?.foto_id) {
+          const ocr = this._ocr;
+          const tipoDetectado = ocr.tipo || null;
+          const tagsFinales = Array.isArray(base.tags) ? base.tags : [];
+          const tipoCorregido = tipoDetectado && tagsFinales.includes(tipoDetectado)
+            ? tipoDetectado
+            : (tagsFinales[0] || tipoDetectado);
+          enviarMuestraOcr({
+            fotoId: ocr.foto_id,
+            via: ocr.via,
+            tipoDetectado,
+            detectado: ocr.campos || {},
+            corregido: { importe: base.monto, fecha: base.fecha_inicio, comercio: base.title },
+            tipoCorregido,
+            itemId: parent.id,
+            textoOcr: ocr.texto || undefined,
+          }).catch(() => {});
+        }
       }
-      if (type === 'gasto' && this._ocr?.foto_id) {
-        const ocr = this._ocr;
-        const tipoDetectado = ocr.tipo || null;
-        const tagsFinales = Array.isArray(base.tags) ? base.tags : [];
-        const tipoCorregido = tipoDetectado && tagsFinales.includes(tipoDetectado)
-          ? tipoDetectado
-          : (tagsFinales[0] || tipoDetectado);
-        enviarMuestraOcr({
-          fotoId: ocr.foto_id,
-          via: ocr.via,
-          tipoDetectado,
-          detectado: ocr.campos || {},
-          corregido: { importe: base.monto, fecha: base.fecha_inicio, comercio: base.title },
-          tipoCorregido,
-          itemId: parent.id,
-          textoOcr: ocr.texto || undefined,
-        }).catch(() => {});
-      }
+    } catch (error) {
+      const mensaje = error?.message || 'No se pudo guardar';
+      alert(mensaje);
+      logEvent(`No se pudo guardar: ${mensaje}`, 'error', 'item-form-error');
+      return;
     }
 
     this.close();

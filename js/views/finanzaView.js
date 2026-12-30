@@ -136,6 +136,142 @@ export class FinanzaView {
     await this._cargarBandejaOcr();
   }
 
+  _asegurarModalCuenta() {
+    if (this._modalCuenta) return this._modalCuenta;
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.id = 'modal-cuenta-select';
+    overlay.innerHTML = `
+      <div class="modal" style="width:400px;">
+        <div class="modal-header">
+          <h2>Elegir cuenta de banco</h2>
+          <button class="panel-close" id="cuenta-modal-close" type="button" aria-label="Cerrar">✕</button>
+        </div>
+        <div class="modal-body" id="cuenta-modal-body"></div>
+        <div class="modal-footer">
+          <button class="btn btn-secondary" id="cuenta-modal-cancel" type="button">Cancelar</button>
+          <button class="btn btn-primary" id="cuenta-modal-ok" type="button">Continuar</button>
+        </div>
+      </div>`;
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay || e.target.closest('#cuenta-modal-close') || e.target.closest('#cuenta-modal-cancel')) {
+        this._cerrarModalCuenta(false);
+      }
+    });
+    overlay.querySelector('#cuenta-modal-ok').addEventListener('click', () => this._confirmarModalCuenta());
+    document.body.appendChild(overlay);
+    this._modalCuenta = overlay;
+    return overlay;
+  }
+
+  _abrirModalCuenta({ mensaje = '', boton = 'Continuar', accion }) {
+    const overlay = this._asegurarModalCuenta();
+    const cuentas = this.store.getCuentasBanco();
+    const body = overlay.querySelector('#cuenta-modal-body');
+    const ok = overlay.querySelector('#cuenta-modal-ok');
+    ok.textContent = boton;
+    ok.disabled = false;
+    const opciones = cuentas.map(c => {
+      let saldo = 0;
+      try { saldo = this.store.saldoCuenta(c.id); } catch {}
+      return `<option value="${escAttr(c.id)}">${esc(c.title)} — $${this.fmt(saldo)}</option>`;
+    }).join('');
+    body.innerHTML = `
+      ${mensaje ? `<p class="fz-cuenta-modal-msg">${esc(mensaje)}</p>` : ''}
+      <div class="panel-field"><label>Cuenta de banco</label>
+        <select id="cuenta-modal-select">${opciones}</select>
+      </div>
+      <div class="fz-form-error" id="cuenta-modal-error" hidden></div>`;
+    this._cuentaModalAccion = accion;
+    overlay.classList.add('open');
+    body.querySelector('#cuenta-modal-select')?.focus();
+    return new Promise((resolve) => { this._cuentaModalResolve = resolve; });
+  }
+
+  async _confirmarModalCuenta() {
+    const overlay = this._modalCuenta;
+    if (!overlay) return;
+    const sel = overlay.querySelector('#cuenta-modal-select');
+    const errorEl = overlay.querySelector('#cuenta-modal-error');
+    const ok = overlay.querySelector('#cuenta-modal-ok');
+    const cuentaId = sel?.value || '';
+    if (!cuentaId) {
+      if (errorEl) { errorEl.textContent = 'Selecciona una cuenta de banco'; errorEl.hidden = false; }
+      return;
+    }
+    if (typeof this._cuentaModalAccion !== 'function') { this._cerrarModalCuenta(false); return; }
+    if (ok) ok.disabled = true;
+    if (errorEl) errorEl.hidden = true;
+    try {
+      await this._cuentaModalAccion(cuentaId);
+    } catch (err) {
+      if (ok) ok.disabled = false;
+      if (errorEl) {
+        errorEl.textContent = err?.message || 'No se pudo completar la operación';
+        errorEl.hidden = false;
+      }
+      return;
+    }
+    this._cerrarModalCuenta(true);
+  }
+
+  _cerrarModalCuenta(valor = false) {
+    const overlay = this._modalCuenta;
+    if (!overlay || !overlay.classList.contains('open')) return;
+    overlay.classList.remove('open');
+    const resolve = this._cuentaModalResolve;
+    this._cuentaModalResolve = null;
+    this._cuentaModalAccion = null;
+    if (resolve) resolve(valor);
+  }
+
+  _mensajePago(item) {
+    if (item.type === 'gasto') {
+      const children = this.store.getChildren(item.id).filter(c => c.type === 'gasto' && c.estado !== 'pagado');
+      const totalProductos = this._hijosGasto(item.id).length;
+      const detalleProductos = totalProductos === 0 ? ''
+        : children.length === totalProductos
+          ? ` (${totalProductos} producto${totalProductos > 1 ? 's' : ''})`
+          : ` (${children.length} de ${totalProductos} productos pendientes)`;
+      return `¿Pagar ${item.title} - $${this.fmt(this._monto(item))}${detalleProductos}?`;
+    }
+    return `¿Pagar ${item.title} - $${this.fmt(this._monto(item))}?`;
+  }
+
+  _pagarItem(item, onDone = null) {
+    const current = this.store.getById(item.id) || item;
+    const esGastoHijo = current.type === 'gasto' && this.store._isGastoChild(current);
+    const hayCuentas = !esGastoHijo && this.store.getCuentasBanco().length > 0;
+    const msg = this._mensajePago(current);
+    const ejecutar = (cuentaId) => {
+      const opciones = cuentaId ? { cuentaId } : undefined;
+      if (current.type === 'gasto') {
+        const estadoAnterior = current.estado;
+        const actualizado = { ...current, estado: 'pagado', updated: Date.now() };
+        this.store.update(actualizado, estadoAnterior, opciones);
+      } else {
+        this.store.paySubscription(current, opciones);
+      }
+    };
+    if (hayCuentas) {
+      this._abrirModalCuenta({ mensaje: msg, boton: 'Pagar', accion: ejecutar }).then((ok) => {
+        if (!ok) return;
+        this.render();
+        if (onDone) onDone();
+      });
+      return;
+    }
+    if (confirm(msg)) {
+      try {
+        ejecutar(null);
+        this.render();
+        if (onDone) onDone();
+      } catch (err) {
+        alert(err?.message || 'No se pudo pagar');
+      }
+    }
+  }
+
   // Hijos gasto directos de un ítem (los productos de un gasto compuesto).
   _hijosGasto(id) {
     return hijosGasto(this.store, id);
@@ -195,11 +331,13 @@ export class FinanzaView {
     const totales = this.store.getTotalesMes();
     const gastosCount = this.store.items.filter(i => i.type === 'gasto' && !this.store._isGastoChild(i)).length;
 
-    const contenidoFinanzas = this.renderResumen(totales)
+    const cuentas = this.store.getCuentasBanco();
+    const contenidoFinanzas = this.renderCuentasBanco(cuentas)
+      + this.renderResumen(totales)
       + this.renderSuscripciones(suscripciones)
       + this.renderGastos()
       + this.renderAhorros(ahorros)
-      + (suscripciones.length === 0 && gastosCount === 0 && ahorros.length === 0 && inversiones.length === 0
+      + (suscripciones.length === 0 && gastosCount === 0 && ahorros.length === 0 && inversiones.length === 0 && cuentas.length === 0
         ? this.emptyState()
         : '');
 
@@ -252,6 +390,37 @@ export class FinanzaView {
     this._accordionOpen = { inversiones: false, finanzas: false };
     this._accordionOpen[seccion] = true;
     this._applyAccordionState();
+  }
+
+  renderCuentasBanco(cuentas = this.store.getCuentasBanco()) {
+    let html = `
+      <div class="fz-section fz-cuentas-section">
+        <div class="fz-section-head">
+          <h3 class="fz-section-title">Cuentas de banco</h3>
+          <button class="btn btn-secondary fz-cuenta-add" id="fz-cuenta-add" type="button">+ Nueva cuenta</button>
+        </div>`;
+    if (cuentas.length === 0) {
+      html += `<p class="fz-cuenta-empty">Aún no tienes cuentas de banco. Crea tu primera cuenta para registrar pagos, gastos e inversiones.</p></div>`;
+      return html;
+    }
+    html += `<div class="fz-list">`;
+    for (const cuenta of cuentas) {
+      let saldo = 0;
+      try { saldo = this.store.saldoCuenta(cuenta.id); } catch {}
+      const banco = cuenta.content ? `<span class="fz-row-date">${esc(cuenta.content)}</span>` : '';
+      html += `
+        <div class="fz-row fz-cuenta-row" data-id="${escAttr(cuenta.id)}">
+          <div class="fz-row-body" data-id="${escAttr(cuenta.id)}" style="cursor:pointer;flex:1;">
+            <div class="fz-row-title">${esc(cuenta.title)}</div>
+            <div class="fz-row-meta">
+              <span class="fz-row-amount">$${this.fmt(saldo)}</span>
+              ${banco}
+            </div>
+          </div>
+        </div>`;
+    }
+    html += `</div></div>`;
+    return html;
   }
 
   renderResumen(totales) {
@@ -483,6 +652,12 @@ export class FinanzaView {
         return;
       }
 
+      if (e.target.closest('#fz-cuenta-add')) {
+        this._abrirAcordeon('finanzas');
+        this.openNuevaCuenta();
+        return;
+      }
+
       if (e.target.closest('#fz-ocr-capturar')) {
         this.container.querySelector('#fz-ocr-file')?.click();
         return;
@@ -497,24 +672,7 @@ export class FinanzaView {
       if (payBtn) {
         const item = this.store.getById(payBtn.dataset.id);
         if (!item) return;
-        const children = this.store.getChildren(item.id).filter(c => c.type === 'gasto' && c.estado !== 'pagado');
-        const totalProductos = this._hijosGasto(item.id).length;
-        const detalleProductos = totalProductos === 0 ? ''
-          : children.length === totalProductos
-            ? ` (${totalProductos} producto${totalProductos > 1 ? 's' : ''})`
-            : ` (${children.length} de ${totalProductos} productos pendientes)`;
-        const msg = `¿Pagar ${item.title} - $${this.fmt(this._monto(item))}${detalleProductos}?`;
-        if (confirm(msg)) {
-          if (item.type === 'gasto') {
-            const estadoAnterior = item.estado;
-            item.estado = 'pagado';
-            item.updated = Date.now();
-            this.store.update(item, estadoAnterior);
-          } else {
-            this.store.paySubscription(item);
-          }
-          this.render();
-        }
+        this._pagarItem(item);
         return;
       }
 
@@ -561,9 +719,48 @@ export class FinanzaView {
         panel.classList.remove('open');
         return;
       }
+      if (id === 'cuenta-new-save') {
+        this._saveNuevaCuenta();
+        return;
+      }
+      if (id === 'cuenta-new-cancel') {
+        panel.classList.remove('open');
+        return;
+      }
       if (!item) return;
       const body = document.getElementById('panel-body');
       const actions = document.getElementById('panel-actions');
+
+      if (btn.classList.contains('inv-mov-delete')) {
+        const movId = btn.dataset.id;
+        if (!movId) return;
+        if (confirm('¿Eliminar este movimiento de la inversión?')) {
+          try {
+            this.store.eliminarMovimientoInversion(movId, item.id);
+            this.render();
+            const actual = this.store.getById(item.id) || item;
+            this.openDetail(actual);
+          } catch (err) {
+            alert(err?.message || 'No se pudo eliminar el movimiento');
+          }
+        }
+        return;
+      }
+
+      if (id === 'cuenta-add-ingreso' || id === 'cuenta-add-retiro') {
+        this._mostrarFormMovimientoCuenta(item, id === 'cuenta-add-ingreso' ? 'ingreso' : 'retiro');
+        return;
+      }
+
+      if (id === 'cuenta-mov-save') {
+        this._guardarMovimientoCuenta(item);
+        return;
+      }
+
+      if (id === 'cuenta-mov-cancel') {
+        this.openDetail(item);
+        return;
+      }
 
       if (id === 'fz-detail-edit') {
         body.innerHTML = this.renderDetailEdit(item);
@@ -571,13 +768,16 @@ export class FinanzaView {
           <button class="btn btn-primary" id="fz-edit-save">Guardar</button>
           <button class="btn btn-secondary" id="fz-edit-cancel">Cancelar</button>
           <div style="flex:1"></div>
-          ${item.type === 'inversion' ? '' : '<button class="btn btn-secondary" id="fz-edit-cut">✂ Cortar</button>'}
+          ${item.type === 'inversion' || item.type === 'cuenta_banco' ? '' : '<button class="btn btn-secondary" id="fz-edit-cut">✂ Cortar</button>'}
         `;
         return;
       }
 
       if (id === 'fz-detail-delete') {
-        if (confirm('¿Eliminar este elemento?')) {
+        const msg = item.type === 'cuenta_banco'
+          ? '¿Eliminar esta cuenta y todos sus movimientos?'
+          : '¿Eliminar este elemento?';
+        if (confirm(msg)) {
           this.store.delete(item.id);
           panel.classList.remove('open');
           this.render();
@@ -610,8 +810,10 @@ export class FinanzaView {
       }
 
       if (id === 'fz-detail-pay') {
-        this.store.paySubscription(item);
-        this.openDetail(item);
+        this._pagarItem(item, () => {
+          const actual = this.store.getById(item.id);
+          if (actual) this.openDetail(actual);
+        });
         return;
       }
 
@@ -655,10 +857,11 @@ export class FinanzaView {
     panel.addEventListener('change', (e) => {
       if (e.target.id !== 'fz-edit-estado') return;
       if (this._currentDetailItem?.type !== 'gasto') return;
-      const wrap = document.getElementById('fz-edit-ff-wrap');
-      if (!wrap) return;
       const pagado = e.target.value === 'pagado';
-      wrap.style.display = pagado ? 'none' : '';
+      const wrap = document.getElementById('fz-edit-ff-wrap');
+      if (wrap) wrap.style.display = pagado ? 'none' : '';
+      const cuentaWrap = document.getElementById('fz-edit-cuenta-wrap');
+      if (cuentaWrap) cuentaWrap.style.display = pagado ? '' : 'none';
       if (pagado) {
         const ff = document.getElementById('fz-edit-ff');
         if (ff) ff.value = '';
@@ -675,6 +878,22 @@ export class FinanzaView {
       valor: { titulo: 'Actualizar valor actual', label: 'Valor actual de la inversión' },
     };
     const t = textos[tipo] || textos.valor;
+    const cuentas = this.store.getCuentasBanco();
+    let cuentaField = '';
+    if ((tipo === 'aporte' || tipo === 'retiro')) {
+      if (cuentas.length > 0) {
+        const label = tipo === 'retiro' ? 'Cuenta destino' : 'Cuenta de banco';
+        cuentaField = `
+          <div class="panel-field"><label>${label}</label>
+            <select id="inv-action-cuenta">
+              <option value="">Selecciona una cuenta</option>
+              ${cuentas.map(c => `<option value="${escAttr(c.id)}">${esc(c.title)}</option>`).join('')}
+            </select>
+          </div>`;
+      } else {
+        cuentaField = `<div class="inv-note">Crea una cuenta en Finanzas para registrar este movimiento en una cuenta de banco.</div>`;
+      }
+    }
     body.innerHTML = `
       <div class="inv-action-form" id="inv-action-form" data-tipo="${tipo}">
         <h4>${t.titulo}</h4>
@@ -686,6 +905,8 @@ export class FinanzaView {
           </div>
         </div>
         <div class="panel-field"><label>Fecha</label><input id="inv-action-fecha" type="date" value="${todayLocalStr()}" style="flex:1;"></div>
+        ${cuentaField}
+        <div class="fz-form-error" id="inv-action-error" hidden></div>
         <div class="inv-action-buttons">
           <button type="button" class="btn btn-primary" id="inv-action-save">Guardar</button>
           <button type="button" class="btn btn-secondary" id="inv-action-cancel">Cancelar</button>
@@ -698,19 +919,27 @@ export class FinanzaView {
     const form = document.getElementById('inv-action-form');
     if (!form) return;
     const tipo = form.dataset.tipo;
+    const errEl = document.getElementById('inv-action-error');
+    const mostrar = (m) => { if (errEl) { errEl.textContent = m; errEl.hidden = false; } else alert(m); };
     const raw = document.getElementById('inv-action-monto')?.value;
-    if (raw === '' || raw === null || raw === undefined) { alert('Captura un monto'); return; }
+    if (raw === '' || raw === null || raw === undefined) { mostrar('Captura un monto'); return; }
     const monto = Number(raw);
     if (!Number.isFinite(monto) || monto < 0 || (tipo !== 'valor' && monto <= 0)) {
-      alert('Captura un monto válido');
+      mostrar('Captura un monto válido');
       return;
+    }
+    const cuentas = this.store.getCuentasBanco();
+    let cuentaId = null;
+    if ((tipo === 'aporte' || tipo === 'retiro') && cuentas.length > 0) {
+      cuentaId = document.getElementById('inv-action-cuenta')?.value || '';
+      if (!cuentaId) { mostrar('Selecciona una cuenta de banco'); return; }
     }
     const fecha = document.getElementById('inv-action-fecha')?.value || todayLocalStr();
     try {
       if (tipo === 'valor') this.store.actualizarValorInversion(item.id, monto, fecha);
-      else this.store.registrarMovimientoInversion(item.id, tipo, monto, fecha);
+      else this.store.registrarMovimientoInversion(item.id, tipo, monto, fecha, cuentaId);
     } catch (err) {
-      alert(err?.message || 'No se pudo guardar');
+      mostrar(err?.message || 'No se pudo guardar');
       return;
     }
     this.render();
@@ -732,6 +961,15 @@ export class FinanzaView {
   }
 
   renderNuevaInversionForm() {
+    const cuentas = this.store.getCuentasBanco();
+    const cuentaField = cuentas.length > 0
+      ? `<div class="panel-field"><label>Cuenta de banco (capital inicial)</label>
+           <select id="inv-new-cuenta">
+             <option value="">Selecciona una cuenta</option>
+             ${cuentas.map(c => `<option value="${escAttr(c.id)}">${esc(c.title)}</option>`).join('')}
+           </select>
+         </div>`
+      : `<div class="inv-note">Crea una cuenta en Finanzas si quieres asociar el capital inicial a una cuenta de banco.</div>`;
     return `
       <div class="inv-action-form">
         <div class="panel-field"><label>Título</label><input id="inv-new-title" type="text" placeholder="Ej. Fondo indexado"></div>
@@ -742,19 +980,29 @@ export class FinanzaView {
           </div>
         </div>
         <div class="panel-field"><label>Fecha inicio</label><input id="inv-new-fecha" type="date" value="${todayLocalStr()}" style="flex:1;"></div>
+        ${cuentaField}
         <div class="panel-field"><label>Tags</label><input id="inv-new-tags" type="text" placeholder="tag1, tag2, ..."></div>
         <div class="panel-field"><label>Notas</label><textarea id="inv-new-content"></textarea></div>
+        <div class="fz-form-error" id="inv-new-error" hidden></div>
         <div class="inv-note">El capital inicial queda como primer aporte y primera valoración. Después puedes registrar aportes, retiros y nuevos valores para estimar la tasa diaria.</div>
       </div>`;
   }
 
   _saveNuevaInversion() {
+    const errEl = document.getElementById('inv-new-error');
+    const mostrar = (m) => { if (errEl) { errEl.textContent = m; errEl.hidden = false; } else alert(m); };
     const title = document.getElementById('inv-new-title')?.value.trim();
-    if (!title) { alert('El título es obligatorio'); return; }
+    if (!title) { mostrar('El título es obligatorio'); return; }
     const capitalRaw = document.getElementById('inv-new-capital')?.value;
-    if (capitalRaw === '' || capitalRaw === null || capitalRaw === undefined) { alert('Captura el capital inicial'); return; }
+    if (capitalRaw === '' || capitalRaw === null || capitalRaw === undefined) { mostrar('Captura el capital inicial'); return; }
     const capital = Number(capitalRaw);
-    if (!Number.isFinite(capital) || capital < 0) { alert('El capital inicial no puede ser negativo'); return; }
+    if (!Number.isFinite(capital) || capital < 0) { mostrar('El capital inicial no puede ser negativo'); return; }
+    const cuentas = this.store.getCuentasBanco();
+    let cuentaId = null;
+    if (cuentas.length > 0) {
+      cuentaId = document.getElementById('inv-new-cuenta')?.value || '';
+      if (!cuentaId) { mostrar('Selecciona una cuenta de banco'); return; }
+    }
     const fecha = document.getElementById('inv-new-fecha')?.value || todayLocalStr();
     const content = document.getElementById('inv-new-content')?.value || '';
     const tags = (document.getElementById('inv-new-tags')?.value || '').split(',').map(t => t.trim()).filter(Boolean);
@@ -765,19 +1013,133 @@ export class FinanzaView {
         tags,
         capitalInicial: capital,
         fechaInicio: fecha,
+        cuentaId,
       });
       this.render();
       this.openDetail(inversion);
     } catch (err) {
-      alert(err?.message || 'No se pudo crear la inversión');
+      mostrar(err?.message || 'No se pudo crear la inversión');
     }
+  }
+
+  openNuevaCuenta() {
+    this._currentDetailItem = null;
+    const panel = document.getElementById('detail-panel');
+    const body = document.getElementById('panel-body');
+    document.getElementById('panel-title').textContent = 'Nueva cuenta';
+    body.innerHTML = this.renderNuevaCuentaForm();
+    document.getElementById('panel-actions').innerHTML = `
+      <button class="btn btn-primary" id="cuenta-new-save">Crear</button>
+      <button class="btn btn-secondary" id="cuenta-new-cancel">Cancelar</button>
+    `;
+    document.getElementById('panel-close').onclick = () => panel.classList.remove('open');
+    panel.classList.add('open');
+  }
+
+  renderNuevaCuentaForm() {
+    return `
+      <div class="inv-action-form">
+        <div class="panel-field"><label>Nombre de la cuenta</label><input id="cuenta-new-nombre" type="text" placeholder="Ej. Nómina BBVA"></div>
+        <div class="panel-field"><label>Banco (opcional)</label><input id="cuenta-new-banco" type="text" placeholder="Ej. BBVA"></div>
+        <div class="panel-field"><label>Saldo inicial</label>
+          <div style="display:flex;align-items:center;gap:4px;">
+            <span style="font-size:16px;font-weight:600;color:var(--text-secondary);">$</span>
+            <input id="cuenta-new-saldo" type="number" step="0.01" min="0" value="0" style="flex:1;">
+          </div>
+        </div>
+        <div class="fz-form-error" id="cuenta-form-error" hidden></div>
+      </div>`;
+  }
+
+  _saveNuevaCuenta() {
+    const errEl = document.getElementById('cuenta-form-error');
+    const mostrar = (m) => { if (errEl) { errEl.textContent = m; errEl.hidden = false; } else alert(m); };
+    const title = document.getElementById('cuenta-new-nombre')?.value.trim() || '';
+    if (!title) { mostrar('El nombre de la cuenta es obligatorio'); return; }
+    const banco = document.getElementById('cuenta-new-banco')?.value.trim() || '';
+    const saldoRaw = document.getElementById('cuenta-new-saldo')?.value;
+    const saldo = saldoRaw === '' || saldoRaw === null || saldoRaw === undefined ? 0 : Number(saldoRaw);
+    if (!Number.isFinite(saldo) || saldo < 0) { mostrar('El saldo inicial no puede ser negativo'); return; }
+    try {
+      const cuenta = this.store.crearCuenta({ title, banco, saldoInicial: saldo });
+      this.render();
+      this.openDetail(cuenta);
+    } catch (err) {
+      mostrar(err?.message || 'No se pudo crear la cuenta');
+    }
+  }
+
+  _mostrarFormMovimientoCuenta(item, tipo) {
+    if (item.type !== 'cuenta_banco') return;
+    const body = document.getElementById('panel-body');
+    const titulo = tipo === 'ingreso' ? 'Registrar ingreso' : 'Registrar retiro';
+    body.innerHTML = `
+      <div class="inv-action-form" id="cuenta-mov-form" data-tipo="${tipo}">
+        <h4>${titulo}</h4>
+        <div class="panel-field"><label>Monto</label>
+          <div style="display:flex;align-items:center;gap:4px;">
+            <span style="font-size:16px;font-weight:600;color:var(--text-secondary);">$</span>
+            <input id="cuenta-mov-monto" type="number" step="0.01" min="0.01" style="flex:1;">
+          </div>
+        </div>
+        <div class="panel-field"><label>Fecha</label><input id="cuenta-mov-fecha" type="date" value="${todayLocalStr()}" style="flex:1;"></div>
+        <div class="panel-field"><label>Referencia</label><input id="cuenta-mov-referencia" type="text" placeholder="Ej. Depósito, retiro ATM"></div>
+        <div class="fz-form-error" id="cuenta-mov-error" hidden></div>
+        <div class="inv-action-buttons">
+          <button type="button" class="btn btn-primary" id="cuenta-mov-save">Guardar</button>
+          <button type="button" class="btn btn-secondary" id="cuenta-mov-cancel">Cancelar</button>
+        </div>
+      </div>
+    ` + this.renderDetail(item);
+  }
+
+  _guardarMovimientoCuenta(item) {
+    const form = document.getElementById('cuenta-mov-form');
+    if (!form) return;
+    const tipo = form.dataset.tipo;
+    const errEl = document.getElementById('cuenta-mov-error');
+    const mostrar = (m) => { if (errEl) { errEl.textContent = m; errEl.hidden = false; } else alert(m); };
+    const raw = document.getElementById('cuenta-mov-monto')?.value;
+    if (raw === '' || raw === null || raw === undefined) { mostrar('Captura un monto'); return; }
+    const monto = Number(raw);
+    if (!Number.isFinite(monto) || monto <= 0) { mostrar('Captura un monto mayor a 0'); return; }
+    const fecha = document.getElementById('cuenta-mov-fecha')?.value || todayLocalStr();
+    const referencia = document.getElementById('cuenta-mov-referencia')?.value.trim() || '';
+    try {
+      this.store.registrarMovimientoCuenta(item.id, tipo, monto, fecha, { referencia });
+    } catch (err) {
+      mostrar(err?.message || 'No se pudo registrar el movimiento');
+      return;
+    }
+    this.render();
+    const actual = this.store.getById(item.id) || item;
+    this.openDetail(actual);
+  }
+
+  _mostrarErrorEdicion(mensaje) {
+    const errEl = document.getElementById('fz-edit-error');
+    if (errEl) { errEl.textContent = mensaje; errEl.hidden = false; }
+    else alert(mensaje);
   }
 
   _saveDetailEdit() {
     const item = this._currentDetailItem;
     const estadoAnterior = item.estado;
     const title = document.getElementById('fz-edit-title')?.value.trim();
-    if (!title) { alert('El título es obligatorio'); return; }
+    if (!title) { this._mostrarErrorEdicion('El título es obligatorio'); return; }
+    if (item.type === 'cuenta_banco') {
+      item.title = title;
+      item.content = document.getElementById('fz-edit-banco')?.value.trim() || '';
+      try {
+        this.store.update(item);
+      } catch (err) {
+        this._mostrarErrorEdicion(err?.message || 'No se pudo actualizar la cuenta');
+        return;
+      }
+      this.openDetail(item);
+      this.render();
+      return;
+    }
     item.title = title;
     item.content = document.getElementById('fz-edit-content')?.value || '';
     const tagsRaw = document.getElementById('fz-edit-tags')?.value || '';
@@ -796,6 +1158,7 @@ export class FinanzaView {
       item.fecha_fin = document.getElementById('fz-edit-ff')?.value || '';
       item.estado = document.getElementById('fz-edit-estado')?.value || 'activa';
     }
+    let cuentaIdGasto = undefined;
     if (item.type === 'gasto') {
       const selPri = document.querySelector('#detail-panel .priority-opt.selected');
       item.priority = parseInt(selPri?.dataset.p || '2');
@@ -807,6 +1170,11 @@ export class FinanzaView {
       if (item.unidad) item.total = redondear(item.cantidad * item.precio_unitario);
       // Con productos el monto es derivado; sin productos vale el capturado a mano.
       item.monto = this._monto(item);
+      const selCuenta = document.getElementById('fz-edit-cuenta');
+      if (selCuenta && item.estado === 'pagado') {
+        if (!selCuenta.value) { this._mostrarErrorEdicion('Selecciona una cuenta de banco'); return; }
+        cuentaIdGasto = selCuenta.value;
+      }
     }
     if (item.type === 'ahorro') {
       item.estado = document.getElementById('fz-edit-estado')?.value || 'activa';
@@ -816,7 +1184,16 @@ export class FinanzaView {
       item.acumulado = parseFloat(document.getElementById('fz-edit-acumulado')?.value) || 0;
     }
 
-    this.store.update(item, item.type === 'gasto' ? estadoAnterior : undefined);
+    try {
+      if (item.type === 'gasto') {
+        this.store.update(item, estadoAnterior, cuentaIdGasto ? { cuentaId: cuentaIdGasto } : undefined);
+      } else {
+        this.store.update(item);
+      }
+    } catch (err) {
+      this._mostrarErrorEdicion(err?.message || 'No se pudo actualizar');
+      return;
+    }
     this.openDetail(item);
     this.render();
   }
@@ -845,6 +1222,13 @@ export class FinanzaView {
         <button class="btn btn-primary" id="inv-add-aporte">+ Aporte</button>
         <button class="btn btn-secondary" id="inv-withdraw">− Retiro</button>
         <button class="btn btn-secondary" id="inv-update-value">↻ Valor</button>
+        <button class="btn btn-secondary" id="fz-detail-edit">✎ Editar</button>
+        <button class="btn btn-danger" id="fz-detail-delete">🗑 Eliminar</button>
+      `;
+    } else if (item.type === 'cuenta_banco') {
+      actions.innerHTML = `
+        <button class="btn btn-primary" id="cuenta-add-ingreso">+ Ingreso</button>
+        <button class="btn btn-secondary" id="cuenta-add-retiro">− Retiro</button>
         <button class="btn btn-secondary" id="fz-detail-edit">✎ Editar</button>
         <button class="btn btn-danger" id="fz-detail-delete">🗑 Eliminar</button>
       `;
@@ -879,7 +1263,14 @@ export class FinanzaView {
       const kids = this._hijosGasto(item.id);
       const isParent = kids.length > 0;
       const pagado = esGastoPagado(this.store, item);
+      const esRaizGasto = !this.store._isGastoChild(item);
       const displayMonto = this._monto(item);
+      let cuentaGastoField = '';
+      if (pagado && esRaizGasto) {
+        const movCuenta = this.store.getMovimientoPorOrigen(item.id);
+        const cuenta = movCuenta ? this.store.getById(movCuenta.parent_id) : null;
+        cuentaGastoField = `<div class="panel-field"><label>Cuenta de banco</label><div>${cuenta ? esc(cuenta.title) : '—'}</div></div>`;
+      }
       const childrenHtml = isParent ? `
         <div class="panel-field"><label>Productos</label>
         <table class="fz-prod-table">
@@ -906,6 +1297,7 @@ export class FinanzaView {
         <div class="panel-field"><label>Fecha inicio</label><div class="panel-value-date">${item.fecha_inicio ? parseLocalDate(item.fecha_inicio).toLocaleDateString('es', { day: 'numeric', month: 'long', year: 'numeric' }) : '—'}</div></div>
         ${!pagado && item.fecha_fin ? `<div class="panel-field"><label>Fecha límite de pago</label><div class="panel-value-date">${parseLocalDate(item.fecha_fin).toLocaleDateString('es', { day: 'numeric', month: 'long', year: 'numeric' })}</div></div>` : ''}
         <div class="panel-field"><label>Estado</label><div style="font-weight:600;color:${pagado ? 'var(--success)' : 'var(--text-secondary)'};">${pagado ? 'Pagado' : 'Pendiente'}</div></div>
+        ${cuentaGastoField}
         ${childrenHtml}
         ${pagado ? `<div style="margin-top:12px;"><button class="btn btn-primary" id="fz-detail-rebuy" style="width:100%;">Recomprar $${this.fmt(displayMonto)}</button></div>` : ''}
       `;
@@ -923,6 +1315,34 @@ export class FinanzaView {
         </div>
         ${item.fecha_inicio ? `<div class="panel-field"><label>Inicio</label><div>${parseLocalDate(item.fecha_inicio).toLocaleDateString('es', { day: 'numeric', month: 'long', year: 'numeric' })}</div></div>` : ''}
         ${item.fecha_fin ? `<div class="panel-field"><label>Fin</label><div>${parseLocalDate(item.fecha_fin).toLocaleDateString('es', { day: 'numeric', month: 'long', year: 'numeric' })}</div></div>` : ''}
+      `;
+    } else if (item.type === 'cuenta_banco') {
+      let saldo = 0;
+      try { saldo = this.store.saldoCuenta(item.id); } catch {}
+      const movimientos = [...this.store.getCuentaMovimientos(item.id)].reverse();
+      const filasMovs = movimientos.map(mov => {
+        const esIngreso = mov.estado === 'ingreso';
+        const origen = mov.origen_id ? this.store.getById(mov.origen_id) : null;
+        const ref = mov.title || (esIngreso ? 'Ingreso' : 'Retiro');
+        return `<div class="fz-cuenta-mov">
+          <div class="fz-cuenta-mov-info">
+            <div class="fz-cuenta-mov-title">${esc(ref)}</div>
+            <div class="fz-cuenta-mov-meta">
+              <span>${this.fmtFecha(mov.fecha_inicio)}</span>
+              <span>${esIngreso ? 'Ingreso' : 'Retiro'}</span>
+              ${origen ? `<span>Origen: ${esc(origen.title || '')}</span>` : ''}
+            </div>
+          </div>
+          <strong class="${esIngreso ? 'inv-up' : 'inv-down'}">${esIngreso ? '+' : '−'}$${this.fmt(Math.abs(Number(mov.monto) || 0))}</strong>
+        </div>`;
+      }).join('');
+      extra = `
+        <div class="panel-field"><label>Saldo actual</label><div style="font-weight:600;font-size:18px;">$${this.fmt(saldo)}</div></div>
+        <div class="panel-field"><label>Banco</label><div>${item.content ? esc(item.content) : '—'}</div></div>
+        <div class="panel-field"><label>Saldo inicial</label><div>$${this.fmt(item.monto)}</div></div>
+        <div class="panel-field"><label>Movimientos (${movimientos.length})</label>
+          ${filasMovs ? `<div class="fz-cuenta-mov-list">${filasMovs}</div>` : '<div class="inv-note">Sin movimientos.</div>'}
+        </div>
       `;
     } else if (item.type === 'inversion') {
       const movimientos = this.store.getInversionMovimientos(item.id);
@@ -950,7 +1370,10 @@ export class FinanzaView {
       }).join('');
       const filasMovs = [...m.movimientos].reverse().map(mv => `<div class="inv-mov">
         <span>${this.fmtFecha(mv.fecha)} · ${mv.tipo === 'retiro' ? 'Retiro' : 'Aporte'}</span>
-        <strong class="${mv.tipo === 'retiro' ? 'inv-down' : 'inv-up'}">${mv.tipo === 'retiro' ? '−' : '+'}$${this.fmt(mv.monto)}</strong>
+        <span style="display:flex;align-items:center;gap:6px;">
+          <strong class="${mv.tipo === 'retiro' ? 'inv-down' : 'inv-up'}">${mv.tipo === 'retiro' ? '−' : '+'}$${this.fmt(mv.monto)}</strong>
+          ${mv.id ? `<button type="button" class="fz-mini-del inv-mov-delete" data-id="${escAttr(mv.id)}" title="Eliminar movimiento" aria-label="Eliminar movimiento">🗑</button>` : ''}
+        </span>
       </div>`).join('');
       extra = `
         <div class="inv-metrics">
@@ -979,6 +1402,13 @@ export class FinanzaView {
       `;
     }
 
+    if (item.type === 'cuenta_banco') {
+      return `
+        <div class="panel-field"><label>Título</label><div class="panel-value-title">${esc(item.title)}</div></div>
+        ${extra}
+      `;
+    }
+
     return `
       <div class="panel-field"><label>Título</label><div class="panel-value-title">${esc(item.title)}</div></div>
       ${extra}
@@ -988,6 +1418,13 @@ export class FinanzaView {
   }
 
   renderDetailEdit(item) {
+    if (item.type === 'cuenta_banco') {
+      return `
+        <div class="panel-field"><label>Título</label><input id="fz-edit-title" type="text" value="${escAttr(item.title)}"></div>
+        <div class="panel-field"><label>Banco</label><input id="fz-edit-banco" type="text" value="${escAttr(item.content || '')}" placeholder="Ej. BBVA"></div>
+        <div class="fz-form-error" id="fz-edit-error" hidden></div>
+      `;
+    }
     const productos = item.type === 'gasto' ? this._hijosGasto(item.id) : [];
     const esCompuesto = productos.length > 0;
     // Con productos o con precio unitario el monto es derivado: capturarlo a
@@ -1066,7 +1503,26 @@ export class FinanzaView {
             <option value="pendiente" ${item.estado === 'pendiente' || !item.estado ? 'selected' : ''}>Pendiente</option>
             <option value="pagado" ${item.estado === 'pagado' ? 'selected' : ''}>Pagado</option>
           </select>
-        </div>
+        </div>`;
+      const esRaizGasto = !this.store._isGastoChild(item);
+      if (esRaizGasto) {
+        const cuentas = this.store.getCuentasBanco();
+        const esPagado = item.estado === 'pagado';
+        if (cuentas.length > 0) {
+          const movCuenta = this.store.getMovimientoPorOrigen(item.id);
+          const cuentaActual = movCuenta?.parent_id || '';
+          extraFields += `
+        <div class="panel-field" id="fz-edit-cuenta-wrap"${esPagado ? '' : ' style="display:none;"'}><label>Cuenta de banco</label>
+          <select id="fz-edit-cuenta">
+            <option value="" ${!cuentaActual ? 'selected' : ''}>Selecciona una cuenta</option>
+            ${cuentas.map(c => `<option value="${escAttr(c.id)}" ${c.id === cuentaActual ? 'selected' : ''}>${esc(c.title)}</option>`).join('')}
+          </select>
+        </div>`;
+        } else if (esPagado) {
+          extraFields += `<div class="panel-field"><label>Cuenta de banco</label><div class="inv-note">Crea una cuenta en Finanzas.</div></div>`;
+        }
+      }
+      extraFields += `
         <div class="panel-field"><label>Cantidad</label><input id="fz-edit-cantidad" type="number" step="0.001" min="0.001" value="${escAttr(String(Number(item.cantidad) || 1))}" style="flex:1;"></div>
         <div class="panel-field"><label>Precio unitario</label>
           <div style="display:flex;align-items:center;gap:4px;">

@@ -1,4 +1,4 @@
-import { todayLocalStr, parseLocalDate, formatDateInput, avanzarPeriodoSuscripcion, importeGasto, propioGasto, hijosGasto, montoGastoArbol, redondear, TYPE_LABELS, esElementoArchivado } from './helpers.js';
+import { todayLocalStr, parseLocalDate, formatDateInput, avanzarPeriodoSuscripcion, importeGasto, propioGasto, hijosGasto, montoGastoArbol, redondear, TYPE_LABELS, esElementoArchivado, calcularSaldoCuenta } from './helpers.js';
 import { logEvent } from './logger.js';
 import { Persistence } from './persistence.js';
 import { SyncEngine } from './syncEngine.js';
@@ -6,9 +6,10 @@ import { SyncEngine } from './syncEngine.js';
 export function createItem(data = {}) {
   const type = data.type || 'task';
   const sinPrioridad = type === 'note' || type === 'carpeta' || type === 'ahorro'
-    || type === 'inversion' || type === 'inversion_movimiento' || type === 'inversion_valoracion';
-  const estado = data.estado || (type === 'note' || type === 'carpeta' ? null : (type === 'suscripcion' || type === 'inversion') ? 'activa' : 'pendiente');
-  return {
+    || type === 'inversion' || type === 'inversion_movimiento' || type === 'inversion_valoracion'
+    || type === 'cuenta_banco' || type === 'cuenta_movimiento';
+  const estado = data.estado || (type === 'note' || type === 'carpeta' ? null : (type === 'suscripcion' || type === 'inversion' || type === 'cuenta_banco') ? 'activa' : type === 'cuenta_movimiento' ? 'ingreso' : 'pendiente');
+  const item = {
     id: crypto.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
     type,
     title: data.title || '',
@@ -27,9 +28,20 @@ export function createItem(data = {}) {
     precio_unitario: data.precio_unitario ?? 0,
     unidad: data.unidad ?? null,
     total: data.total ?? null,
+    origen_id: data.origen_id ?? null,
     created: Date.now(),
     updated: Date.now(),
   };
+  // `cuentaId` es solo una opción local del alta: no se guarda en el ítem.
+  if (data.cuentaId) {
+    Object.defineProperty(item, '_cuentaId', {
+      value: data.cuentaId,
+      enumerable: false,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return item;
 }
 
 export class Store {
@@ -261,12 +273,21 @@ export class Store {
       taskParentId = parent.parent_id;
     }
 
+    const cuentaIdAlta = item._cuentaId || null;
+    if (item.type === 'gasto' && item.estado === 'pagado' && cuentaIdAlta && !this._isGastoChild(item)) {
+      const montoRetiro = redondear(montoGastoArbol(this, item));
+      if (montoRetiro > 0) this._validarSaldoCuenta(cuentaIdAlta, montoRetiro);
+    }
     this.items.push(item);
     this._dirtyIds.add(item.id);
-    this.recalcGastoParent(item.parent_id);
-    if (item.type === 'task') this._recalcularTareaYAscendientes(item.parent_id, Date.now());
     this._pendingCount = this._dirtyIds.size + this._pendingDeletes.length;
     try {
+      this.recalcGastoParent(item.parent_id);
+      if (item.type === 'gasto' && item.estado === 'pagado' && cuentaIdAlta && !this._isGastoChild(item)) {
+        this._resincronizarMovimientoGasto(item, cuentaIdAlta);
+      }
+      if (item.type === 'task') this._recalcularTareaYAscendientes(item.parent_id, Date.now());
+      this._pendingCount = this._dirtyIds.size + this._pendingDeletes.length;
       this.save();
     } catch (error) {
       const addedIndex = this.items.lastIndexOf(item);
@@ -292,12 +313,39 @@ export class Store {
   }
 
   batchAdd(items) {
+    // Valida el sobregiro de gastos raíz pagados con cuenta antes de mutar nada,
+    // considerando hijos del mismo lote y sumando por cuenta.
+    const lenAntes = this.items.length;
+    this.items.push(...items);
+    try {
+      const totalesPorCuenta = new Map();
+      for (const item of items) {
+        const cuentaIdAlta = item._cuentaId || null;
+        if (item.type !== 'gasto' || item.estado !== 'pagado' || !cuentaIdAlta) continue;
+        if (this._isGastoChild(item)) continue;
+        const monto = redondear(montoGastoArbol(this, item));
+        if (monto > 0) totalesPorCuenta.set(cuentaIdAlta, (totalesPorCuenta.get(cuentaIdAlta) || 0) + monto);
+      }
+      for (const [cuentaId, monto] of totalesPorCuenta) {
+        this._validarSaldoCuenta(cuentaId, monto);
+      }
+    } catch (error) {
+      this.items.length = lenAntes;
+      throw error;
+    }
+    this.items.length = lenAntes;
     for (const item of items) {
       this.items.push(item);
       this._dirtyIds.add(item.id);
     }
     for (const parentId of new Set(items.map(i => i.parent_id).filter(Boolean))) {
       this.recalcGastoParent(parentId);
+    }
+    for (const item of items) {
+      const cuentaIdAlta = item._cuentaId || null;
+      if (item.type === 'gasto' && item.estado === 'pagado' && cuentaIdAlta && !this._isGastoChild(item)) {
+        this._resincronizarMovimientoGasto(item, cuentaIdAlta);
+      }
     }
     const now = Date.now();
     for (const parentId of new Set(items.filter(i => i.type === 'task' && i.parent_id).map(i => i.parent_id))) {
@@ -314,12 +362,41 @@ export class Store {
     this.sync().catch(() => {});
   }
 
-  update(item, estadoAnterior = undefined) {
+  update(item, estadoAnterior = undefined, opciones = {}) {
     const idx = this.items.findIndex(i => i.id === item.id);
     if (idx === -1) return;
     const now = Date.now();
-    item.updated = now;
+    const anterior = this.items[idx];
     this.items[idx] = item;
+    const esGastoRaiz = item.type === 'gasto' && !this._isGastoChild(item);
+    if (item.type === 'gasto') {
+      // Valida el retiro del gasto raíz pagado antes de mutar nada.
+      let raiz = item;
+      const vistos = new Set();
+      while (raiz.parent_id && !vistos.has(raiz.id)) {
+        vistos.add(raiz.id);
+        const padre = this.getById(raiz.parent_id);
+        if (!padre || padre.type !== 'gasto') break;
+        raiz = padre;
+      }
+      if (raiz.estado === 'pagado' && !this._isGastoChild(raiz)) {
+        const existente = this.getMovimientoPorOrigen(raiz.id);
+        const cuentaId = (raiz.id === item.id ? opciones.cuentaId : null) || existente?.parent_id || null;
+        const monto = redondear(montoGastoArbol(this, raiz));
+        const fecha = /^\d{4}-\d{2}-\d{2}$/.test(raiz.fecha_inicio || '') ? raiz.fecha_inicio : todayLocalStr();
+        const misma = existente && existente.parent_id === cuentaId && existente.estado === 'retiro'
+          && Math.abs((Number(existente.monto) || 0) - monto) < 0.005 && existente.fecha_inicio === fecha;
+        if (cuentaId && monto > 0 && !misma) {
+          try {
+            this._validarSaldoCuenta(cuentaId, monto, existente && existente.parent_id === cuentaId ? existente : null);
+          } catch (error) {
+            this.items[idx] = anterior;
+            throw error;
+          }
+        }
+      }
+    }
+    item.updated = now;
     this._dirtyIds.add(item.id);
     if (item.type === 'gasto') {
       if (item.estado === 'pagado') {
@@ -327,6 +404,13 @@ export class Store {
         this._cascadaEstadoGastos(item.id, 'pagado', now);
       } else if (estadoAnterior === 'pagado') {
         this._cascadaEstadoGastos(item.id, 'pendiente', now);
+      }
+      if (esGastoRaiz) {
+        if (item.estado === 'pagado') {
+          this._resincronizarMovimientoGasto(item, opciones.cuentaId);
+        } else if (this.getMovimientoPorOrigen(item.id)) {
+          this._borrarMovimientoPorOrigen(item.id);
+        }
       }
     }
     if (item.type === 'task' && estadoAnterior !== undefined && item.estado !== estadoAnterior) {
@@ -376,9 +460,23 @@ export class Store {
     const parentId = eliminado?.parent_id;
     const descIds = this.getDescendantIds(id);
     const allIds = [id, ...descIds];
-    for (const did of allIds) {
-      this._dirtyIds.delete(did);
-      this._pendingDeletes.push({ id: did, _delete: true });
+    // Los movimientos de cuenta generados por los ítems eliminados (gastos,
+    // inversiones y sus movimientos) también se eliminan.
+    for (const mov of this.items) {
+      if (mov.type === 'cuenta_movimiento' && mov.origen_id && allIds.includes(mov.origen_id) && !allIds.includes(mov.id)) {
+        allIds.push(mov.id);
+      }
+    }
+    // Si se borra un ingreso a una cuenta que permanece, el saldo no puede
+    // quedar negativo: valida antes de mutar nada.
+    const movsCuenta = this.items.filter(i => i.type === 'cuenta_movimiento' && allIds.includes(i.id));
+    const cuentasEliminadas = new Set(
+      this.items.filter(i => i.type === 'cuenta_banco' && allIds.includes(i.id)).map(i => i.id)
+    );
+    this._validarSaldoTrasQuitarIngresos(movsCuenta, cuentasEliminadas);
+    // Post-orden: hijos y movimientos se borran antes que sus ancestros (FK).
+    for (const did of [...allIds].reverse()) {
+      this._encolarDelete(did);
     }
     this.items = this.items.filter(i => !allIds.includes(i.id));
     // Solo si el que se fue era producto el padre pierde su monto derivado.
@@ -574,7 +672,7 @@ export class Store {
   search(query) {
     const q = query.toLowerCase();
     return this.items.filter(i =>
-      i.type !== 'inversion_movimiento' && i.type !== 'inversion_valoracion' && (
+      i.type !== 'inversion_movimiento' && i.type !== 'inversion_valoracion' && i.type !== 'cuenta_movimiento' && (
         i.title.toLowerCase().includes(q) ||
         (i.content && i.content.toLowerCase().includes(q)) ||
         (i.tags && i.tags.some(t => t.toLowerCase().includes(q)))
@@ -598,7 +696,10 @@ export class Store {
     return Array.from(set).sort();
   }
 
-  paySubscription(item) {
+  paySubscription(item, opciones = {}) {
+    const montoGasto = redondear(Number(item.monto) || 0);
+    const cuentaId = opciones.cuentaId || null;
+    if (cuentaId && montoGasto > 0) this._validarSaldoCuenta(cuentaId, montoGasto);
     const gasto = createItem({
       type: 'gasto',
       title: `${item.title} - Pago`,
@@ -610,6 +711,12 @@ export class Store {
     });
     this.items.push(gasto);
     this._dirtyIds.add(gasto.id);
+    if (cuentaId && montoGasto > 0) {
+      this._crearMovimientoCuenta(cuentaId, 'retiro', montoGasto, gasto.fecha_inicio, {
+        referencia: `Gasto: ${gasto.title}`,
+        origenId: gasto.id,
+      });
+    }
 
     item.fecha_inicio = avanzarPeriodoSuscripcion(item.fecha_inicio, item.periodicidad);
     item.updated = Date.now();
@@ -626,6 +733,167 @@ export class Store {
 
   _isGastoChild(item) {
     return !!item.parent_id && this.getById(item.parent_id)?.type === 'gasto';
+  }
+
+  getCuentasBanco() {
+    return this.items.filter(i => i.type === 'cuenta_banco');
+  }
+
+  getCuentaMovimientos(cuentaId) {
+    return this.items
+      .filter(i => i.type === 'cuenta_movimiento' && i.parent_id === cuentaId)
+      .sort((a, b) => (a.fecha_inicio || '').localeCompare(b.fecha_inicio || ''));
+  }
+
+  getMovimientoPorOrigen(origenId) {
+    if (!origenId) return null;
+    return this.items.find(i => i.type === 'cuenta_movimiento' && i.origen_id === origenId) || null;
+  }
+
+  // Saldo calculado: saldo inicial + ingresos - retiros de sus movimientos.
+  saldoCuenta(cuentaId) {
+    const cuenta = this.getById(cuentaId);
+    if (!cuenta || cuenta.type !== 'cuenta_banco') throw new Error('Cuenta de banco no encontrada');
+    return calcularSaldoCuenta(cuenta, this.getCuentaMovimientos(cuentaId));
+  }
+
+  // Valida que un retiro no deje la cuenta con saldo negativo. `ignorado` es un
+  // movimiento que se va a reemplazar y cuyo monto se devuelve al saldo.
+  _validarSaldoCuenta(cuentaId, monto, ignorado = null) {
+    const cuenta = this.getById(cuentaId);
+    if (!cuenta || cuenta.type !== 'cuenta_banco') throw new Error('Cuenta de banco no encontrada');
+    const cantidad = redondear(Number(monto) || 0);
+    let saldo = this.saldoCuenta(cuentaId);
+    if (ignorado && ignorado.parent_id === cuentaId && ignorado.estado === 'retiro') {
+      saldo = redondear(saldo + Math.abs(Number(ignorado.monto) || 0));
+    }
+    if (cantidad > saldo + 0.005) {
+      throw new Error(`Saldo insuficiente en la cuenta "${cuenta.title}": disponible $${saldo.toFixed(2)}, se requiere $${cantidad.toFixed(2)}`);
+    }
+  }
+
+  _crearMovimientoCuenta(cuentaId, tipo, monto, fecha, { referencia = '', origenId = null } = {}) {
+    const now = Date.now();
+    const mov = createItem({
+      type: 'cuenta_movimiento',
+      title: referencia || (tipo === 'ingreso' ? 'Ingreso' : 'Retiro'),
+      parent_id: cuentaId,
+      monto: redondear(Number(monto) || 0),
+      fecha_inicio: fecha,
+      estado: tipo,
+      origen_id: origenId,
+      priority: null,
+    });
+    mov.created = now;
+    mov.updated = now;
+    this.items.push(mov);
+    this._dirtyIds.add(mov.id);
+    return mov;
+  }
+
+  _encolarDelete(id) {
+    this._dirtyIds.delete(id);
+    if (!this._pendingDeletes.some(d => d.id === id)) {
+      this._pendingDeletes.push({ id, _delete: true });
+    }
+  }
+
+  _eliminarMovimientoCuenta(mov) {
+    const idx = this.items.findIndex(i => i.id === mov.id);
+    if (idx !== -1) this.items.splice(idx, 1);
+    this._encolarDelete(mov.id);
+  }
+
+  // Valida que quitar movimientos de tipo ingreso no deje ninguna cuenta
+  // (que no se esté eliminando también) con saldo negativo.
+  _validarSaldoTrasQuitarIngresos(movs, cuentasEliminadas = new Set()) {
+    const porCuenta = new Map();
+    for (const mov of movs || []) {
+      if (!mov || mov.type !== 'cuenta_movimiento' || mov.estado !== 'ingreso') continue;
+      if (cuentasEliminadas.has(mov.parent_id)) continue;
+      const monto = Math.abs(Number(mov.monto) || 0);
+      porCuenta.set(mov.parent_id, (porCuenta.get(mov.parent_id) || 0) + monto);
+    }
+    for (const [cuentaId, monto] of porCuenta) {
+      const cuenta = this.getById(cuentaId);
+      if (!cuenta || cuenta.type !== 'cuenta_banco') continue;
+      const saldo = this.saldoCuenta(cuentaId);
+      if (saldo - monto < -0.005) {
+        throw new Error(`Saldo insuficiente en la cuenta "${cuenta.title}": disponible $${saldo.toFixed(2)}, quitar el ingreso de $${monto.toFixed(2)} dejaría la cuenta en negativo`);
+      }
+    }
+  }
+
+  _borrarMovimientoPorOrigen(origenId) {
+    if (!origenId) return 0;
+    const movs = this.items.filter(i => i.type === 'cuenta_movimiento' && i.origen_id === origenId);
+    for (const mov of movs) this._eliminarMovimientoCuenta(mov);
+    return movs.length;
+  }
+
+  crearCuenta({ title = '', banco = '', saldoInicial = 0 } = {}) {
+    const limpio = String(title || '').trim();
+    if (!limpio) throw new Error('El nombre de la cuenta es obligatorio');
+    const saldo = redondear(Number(saldoInicial) || 0);
+    if (!Number.isFinite(saldo) || saldo < 0) throw new Error('El saldo inicial no puede ser negativo');
+    const cuenta = createItem({
+      type: 'cuenta_banco',
+      title: limpio,
+      content: String(banco || '').trim(),
+      monto: saldo,
+      estado: 'activa',
+      priority: null,
+    });
+    this.add(cuenta);
+    return cuenta;
+  }
+
+  registrarMovimientoCuenta(cuentaId, tipo, monto, fecha = todayLocalStr(), opciones = {}) {
+    const cuenta = this.getById(cuentaId);
+    if (!cuenta || cuenta.type !== 'cuenta_banco') throw new Error('Cuenta de banco no encontrada');
+    if (tipo !== 'ingreso' && tipo !== 'retiro') throw new Error('Tipo de movimiento inválido');
+    const cantidad = redondear(Number(monto) || 0);
+    if (!Number.isFinite(cantidad) || cantidad <= 0) throw new Error('El monto debe ser mayor a 0');
+    if (tipo === 'retiro') this._validarSaldoCuenta(cuentaId, cantidad);
+    const fechaMov = /^\d{4}-\d{2}-\d{2}$/.test(fecha || '') ? fecha : todayLocalStr();
+    const mov = this._crearMovimientoCuenta(cuentaId, tipo, cantidad, fechaMov, {
+      referencia: opciones.referencia || '',
+      origenId: opciones.origenId ?? null,
+    });
+    this._pendingCount = this._dirtyIds.size + this._pendingDeletes.length;
+    this.save();
+    logEvent(`${tipo === 'ingreso' ? 'Ingreso' : 'Retiro'} registrado en cuenta: ${cuenta.title}`, 'success');
+    this._dispatchStatus();
+    this.sync().catch(() => {});
+    return mov;
+  }
+
+  // Sincroniza el retiro de un gasto raíz pagado con su cuenta. Si no está
+  // pagado, no es raíz o no hay cuenta, elimina el movimiento existente.
+  _resincronizarMovimientoGasto(gastoRaiz, cuentaIdOpcional = null) {
+    if (!gastoRaiz || gastoRaiz.type !== 'gasto') return null;
+    const existente = this.getMovimientoPorOrigen(gastoRaiz.id);
+    if (this._isGastoChild(gastoRaiz) || gastoRaiz.estado !== 'pagado') {
+      if (existente) this._borrarMovimientoPorOrigen(gastoRaiz.id);
+      return null;
+    }
+    const cuentaId = cuentaIdOpcional || existente?.parent_id || null;
+    const monto = redondear(this._montoGasto(gastoRaiz));
+    const fecha = /^\d{4}-\d{2}-\d{2}$/.test(gastoRaiz.fecha_inicio || '') ? gastoRaiz.fecha_inicio : todayLocalStr();
+    if (!cuentaId || monto <= 0) {
+      if (existente) this._borrarMovimientoPorOrigen(gastoRaiz.id);
+      return null;
+    }
+    if (existente && existente.parent_id === cuentaId && existente.estado === 'retiro'
+      && Math.abs((Number(existente.monto) || 0) - monto) < 0.005 && existente.fecha_inicio === fecha) {
+      return existente;
+    }
+    this._validarSaldoCuenta(cuentaId, monto, existente && existente.parent_id === cuentaId ? existente : null);
+    if (existente) this._borrarMovimientoPorOrigen(gastoRaiz.id);
+    return this._crearMovimientoCuenta(cuentaId, 'retiro', monto, fecha, {
+      referencia: `Gasto: ${gastoRaiz.title}`,
+      origenId: gastoRaiz.id,
+    });
   }
 
   getInversiones() {
@@ -672,11 +940,12 @@ export class Store {
 
   // Crea la inversión con su valor inicial (también primera valoración) y el
   // aporte inicial si hay capital. Los hijos son internos y no salen en búsqueda.
-  crearInversion({ title = '', content = '', tags = [], capitalInicial = 0, fechaInicio } = {}) {
+  crearInversion({ title = '', content = '', tags = [], capitalInicial = 0, fechaInicio, cuentaId = null } = {}) {
     const limpio = String(title || '').trim();
     if (!limpio) throw new Error('El título es obligatorio');
     const capital = redondear(Number(capitalInicial) || 0);
     if (!Number.isFinite(capital) || capital < 0) throw new Error('El capital inicial no puede ser negativo');
+    if (cuentaId && capital > 0) this._validarSaldoCuenta(cuentaId, capital);
     const fecha = /^\d{4}-\d{2}-\d{2}$/.test(fechaInicio || '') ? fechaInicio : todayLocalStr();
     const now = Date.now();
     const tagsLimpias = (Array.isArray(tags) ? tags : String(tags || '').split(','))
@@ -721,12 +990,27 @@ export class Store {
       aporte.created = now;
       aporte.updated = now;
       items.push(aporte);
+      if (cuentaId) {
+        const movCuenta = createItem({
+          type: 'cuenta_movimiento',
+          title: `Aporte a inversión: ${limpio}`,
+          parent_id: cuentaId,
+          monto: capital,
+          fecha_inicio: fecha,
+          estado: 'retiro',
+          origen_id: aporte.id,
+          priority: null,
+        });
+        movCuenta.created = now;
+        movCuenta.updated = now;
+        items.push(movCuenta);
+      }
     }
     this.batchAdd(items);
     return inversion;
   }
 
-  registrarMovimientoInversion(inversionId, tipo, monto, fecha = todayLocalStr()) {
+  registrarMovimientoInversion(inversionId, tipo, monto, fecha = todayLocalStr(), cuentaId = null) {
     const inversion = this.getById(inversionId);
     if (!inversion || inversion.type !== 'inversion') throw new Error('Inversión no encontrada');
     if (tipo !== 'aporte' && tipo !== 'retiro') throw new Error('Tipo de movimiento inválido');
@@ -735,6 +1019,11 @@ export class Store {
     const esRetiro = tipo === 'retiro';
     const actual = Number(inversion.monto) || 0;
     if (esRetiro && cantidad > actual + 0.005) throw new Error('El retiro no puede superar el valor actual');
+    if (cuentaId) {
+      const cuenta = this.getById(cuentaId);
+      if (!cuenta || cuenta.type !== 'cuenta_banco') throw new Error('Cuenta de banco no encontrada');
+      if (!esRetiro) this._validarSaldoCuenta(cuentaId, cantidad);
+    }
     const fechaMov = /^\d{4}-\d{2}-\d{2}$/.test(fecha || '') ? fecha : todayLocalStr();
     const now = Date.now();
 
@@ -752,6 +1041,13 @@ export class Store {
     this.items.push(movimiento);
     this._dirtyIds.add(movimiento.id);
 
+    if (cuentaId) {
+      this._crearMovimientoCuenta(cuentaId, esRetiro ? 'ingreso' : 'retiro', cantidad, fechaMov, {
+        referencia: `${esRetiro ? 'Retiro de inversión' : 'Aporte a inversión'}: ${inversion.title}`,
+        origenId: movimiento.id,
+      });
+    }
+
     inversion.monto = Math.max(0, redondear(actual + (esRetiro ? -cantidad : cantidad)));
     inversion.updated = now;
     this._dirtyIds.add(inversion.id);
@@ -761,6 +1057,37 @@ export class Store {
     this._dispatchStatus();
     this.sync().catch(() => {});
     return movimiento;
+  }
+
+  // Elimina un movimiento de inversión revirtiendo su efecto en el valor actual
+  // y borrando el movimiento de cuenta asociado (origen_id = movId).
+  eliminarMovimientoInversion(movId, inversionId = undefined) {
+    const mov = this.getById(movId);
+    if (!mov || mov.type !== 'inversion_movimiento' || (inversionId && mov.parent_id !== inversionId)) {
+      throw new Error('Movimiento de inversión no encontrado');
+    }
+    const inversion = this.getById(mov.parent_id);
+    if (!inversion || inversion.type !== 'inversion') throw new Error('Inversión no encontrada');
+    const movsCuenta = this.items.filter(i => i.type === 'cuenta_movimiento' && i.origen_id === mov.id);
+    this._validarSaldoTrasQuitarIngresos(movsCuenta);
+    const monto = redondear(Number(mov.monto) || 0);
+    const actual = Number(inversion.monto) || 0;
+    const now = Date.now();
+    inversion.monto = mov.estado === 'retiro'
+      ? redondear(actual + monto)
+      : Math.max(0, redondear(actual - monto));
+    inversion.updated = now;
+    this._dirtyIds.add(inversion.id);
+    const idx = this.items.findIndex(i => i.id === mov.id);
+    if (idx !== -1) this.items.splice(idx, 1);
+    this._encolarDelete(mov.id);
+    this._borrarMovimientoPorOrigen(mov.id);
+    this._pendingCount = this._dirtyIds.size + this._pendingDeletes.length;
+    this.save();
+    logEvent(`Movimiento eliminado de inversión: ${inversion.title}`, 'success');
+    this._dispatchStatus();
+    this.sync().catch(() => {});
+    return inversion;
   }
 
   actualizarValorInversion(inversionId, nuevoValor, fecha = todayLocalStr()) {
@@ -838,6 +1165,10 @@ export class Store {
         this._dirtyIds.add(padre.id);
         this._pendingCount = this._dirtyIds.size + this._pendingDeletes.length;
       }
+    }
+    // Si el gasto raíz está pagado, su retiro de cuenta debe reflejar el nuevo monto.
+    if (!silencioso && padre.estado === 'pagado' && !this._isGastoChild(padre)) {
+      this._resincronizarMovimientoGasto(padre);
     }
     // Si el padre es producto de otro gasto, su abuelo también cambia.
     if (padre.parent_id) this.recalcGastoParent(padre.parent_id, { silencioso, vistos });
