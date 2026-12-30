@@ -53,15 +53,24 @@ function analizarDia(fecha, registro) {
     const entrada = marcas[0];
     const diff = aSegundos(entrada) - 9 * 3600;
     const minutos = Math.abs(Math.round(diff / 60));
+    const estilo = registro && registro.e ? registro.e[0] : null;
+    let tarde;
+    if (estilo === 'clase_narajna' || estilo === 'clase_rojo') tarde = true;
+    else if (estilo === 'clase_verde') tarde = false;
+    else tarde = diff > 0;
     if (finde) {
       dia.status = 'guardia';
       dia.nota = 'Jornada de guardia';
-    } else if (diff <= 0) {
+    } else if (!tarde) {
       dia.status = 'ontime';
-      dia.nota = `Entrada ${hhmm(entrada)} h · ${minutos} min antes`;
+      dia.nota = diff <= 0
+        ? `Entrada ${hhmm(entrada)} h · ${minutos} min antes`
+        : `Entrada ${hhmm(entrada)} h · dentro de tolerancia GTH`;
     } else {
       dia.status = 'late';
-      dia.nota = `Entrada ${hhmm(entrada)} h · ${minutos} min tarde`;
+      dia.nota = diff > 0
+        ? `Entrada ${hhmm(entrada)} h · ${minutos} min tarde`
+        : `Entrada ${hhmm(entrada)} h · marcada tarde en GTH`;
     }
     if (incidencia) dia.nota += ' · ' + incidencia;
     return dia;
