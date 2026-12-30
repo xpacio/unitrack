@@ -3,7 +3,7 @@ import { esc, escAttr, TYPE_LABELS, getTypeIcon, renderTaskStateButtons, todayLo
 import { logEvent } from '../logger.js';
 import { enviarMuestraOcr } from './ocrGasto.js';
 
-const TIPOS_FORM = ['task', 'note', 'event', 'suscripcion', 'gasto', 'ahorro', 'carpeta'];
+const TIPOS_FORM = ['task', 'note', 'event', 'suscripcion', 'gasto', 'ahorro', 'inversion', 'cuenta_banco', 'prestamo', 'carpeta'];
 
 export class ItemForm {
   constructor(store, onSave) {
@@ -229,7 +229,7 @@ export class ItemForm {
         <input id="f-title" type="text" value="${escAttr(item.title)}" placeholder="Título..." autofocus>
       </div>
       <div class="panel-field" id="f-monto-group">
-        <label>Monto</label>
+        <label id="f-monto-label">Monto</label>
         <div style="display:flex;align-items:center;gap:4px;">
           <span style="font-size:16px;font-weight:600;color:var(--text-secondary);">$</span>
           <input id="f-monto" type="number" step="0.01" min="0" value="${item.monto || 0}" style="flex:1;">
@@ -241,6 +241,17 @@ export class ItemForm {
           <option value="">-- Sin periodicidad --</option>
           <option value="mensual" ${item.periodicidad === 'mensual' ? 'selected' : ''}>Mensual</option>
           <option value="bimestral" ${item.periodicidad === 'bimestral' ? 'selected' : ''}>Bimestral</option>
+        </select>
+      </div>
+      <div class="panel-field" id="f-banco-group" style="display:none;">
+        <label>Banco</label>
+        <input id="f-banco" type="text" value="${escAttr(item.content || '')}" placeholder="Nombre del banco...">
+      </div>
+      <div class="panel-field" id="f-direccion-group" style="display:none;">
+        <label>Dirección</label>
+        <select id="f-direccion">
+          <option value="por_cobrar">Por cobrar (yo presté)</option>
+          <option value="por_pagar">Por pagar (yo debo)</option>
         </select>
       </div>
       <div class="panel-field" id="f-ahorro-group">
@@ -291,18 +302,18 @@ export class ItemForm {
         <div id="f-estado-buttons"></div>
       </div>
       <div class="panel-field" id="f-cuenta-group" style="display:none;">
-        <label for="f-cuenta-select">Cuenta de banco</label>
+        <label id="f-cuenta-label" for="f-cuenta-select">Cuenta de banco</label>
         <select id="f-cuenta-select"${cuentasBanco.length === 0 ? ' disabled' : ''}>
           <option value="" ${cuentaActualId ? '' : 'selected'}>${cuentaPlaceholder}</option>
           ${cuentaOptions}
         </select>
         ${cuentasBanco.length === 0 ? '<div id="f-cuenta-nota" style="margin-top:6px;font-size:12px;color:var(--text-secondary);">Crea una cuenta en Finanzas</div>' : ''}
       </div>
-      <div class="panel-field">
+      <div class="panel-field" id="f-content-group">
         <label>Contenido (Markdown)</label>
         <textarea id="f-content" rows="6" placeholder="Notas...">${esc(item.content || '')}</textarea>
       </div>
-      <div class="panel-field">
+      <div class="panel-field" id="f-tags-group">
         <label>Tags</label>
         <div class="tags-container" id="tags-container">
           ${this.tags.map(t => `<span class="tag">${esc(t)}<button class="tag-remove" data-tag="${esc(t)}">×</button></span>`).join('')}
@@ -332,6 +343,16 @@ export class ItemForm {
     const group = this.body.querySelector('#f-cuenta-group');
     if (!group) return;
     const type = this.currentType;
+    const label = this.body.querySelector('#f-cuenta-label');
+    if (label) {
+      if (type === 'inversion') label.textContent = 'Cuenta para el aporte (opcional)';
+      else if (type === 'prestamo') label.textContent = 'Cuenta del préstamo (opcional)';
+      else label.textContent = 'Cuenta de banco';
+    }
+    if (type === 'inversion' || type === 'prestamo') {
+      group.style.display = '';
+      return;
+    }
     if (type === 'gasto') {
       const estado = this.body.querySelector('#f-estado-buttons .estado-opt.selected')?.dataset.estado || 'pendiente';
       group.style.display = estado === 'pagado' && !this._esGastoHijo() ? '' : 'none';
@@ -352,6 +373,12 @@ export class ItemForm {
     const label = this.body.querySelector('#f-estado-label');
     const type = this.currentType;
     if (label) label.textContent = (type === 'suscripcion' && !this.currentId) ? 'Pago inicial' : 'Estado';
+    if (type === 'inversion' || type === 'cuenta_banco' || type === 'prestamo') {
+      sel.style.display = 'none';
+      sel.innerHTML = '';
+      buttons.innerHTML = '';
+      return;
+    }
     if (type === 'task') {
       const estado = ['pendiente', 'en_curso', 'pausada', 'completada'].includes(item.estado) ? item.estado : 'pendiente';
       sel.style.display = 'none';
@@ -408,6 +435,11 @@ export class ItemForm {
     const ffLabel = this.body.querySelector('#f-fecha-fin-label');
     const ffWrap = this.body.querySelector('#f-fecha-fin-wrap');
     if (!fiLabel || !ffLabel || !ffWrap) return;
+    if (type === 'inversion' || type === 'prestamo') {
+      fiLabel.textContent = 'Fecha inicio';
+      ffWrap.style.display = 'none';
+      return;
+    }
     if (type === 'suscripcion') {
       fiLabel.textContent = 'Próximo pago';
       ffLabel.textContent = 'Fecha fin';
@@ -607,15 +639,30 @@ export class ItemForm {
     const per = this.body.querySelector('#f-periodicidad-group');
     const ag = this.body.querySelector('#f-ahorro-group');
     const prg = this.body.querySelector('#f-productos-group');
+    const bg = this.body.querySelector('#f-banco-group');
+    const dirg = this.body.querySelector('#f-direccion-group');
+    const cg = this.body.querySelector('#f-content-group');
+    const tg = this.body.querySelector('#f-tags-group');
+    const ml = this.body.querySelector('#f-monto-label');
 
     const hideAll = type === 'note' || type === 'carpeta';
-    pg.style.display = (hideAll || type === 'ahorro' || type === 'gasto') ? 'none' : '';
-    dg.style.display = (hideAll || type === 'ahorro') ? 'none' : '';
-    eg.style.display = hideAll ? 'none' : '';
-    mg.style.display = (type === 'suscripcion' || type === 'gasto' || type === 'ahorro') ? '' : 'none';
+    const financiero = type === 'inversion' || type === 'cuenta_banco' || type === 'prestamo';
+    pg.style.display = (hideAll || financiero || type === 'ahorro' || type === 'gasto') ? 'none' : '';
+    dg.style.display = (hideAll || type === 'ahorro' || type === 'cuenta_banco') ? 'none' : '';
+    eg.style.display = (hideAll || financiero) ? 'none' : '';
+    mg.style.display = (type === 'suscripcion' || type === 'gasto' || type === 'ahorro' || financiero) ? '' : 'none';
     per.style.display = type === 'suscripcion' ? '' : 'none';
     ag.style.display = type === 'ahorro' ? '' : 'none';
     prg.style.display = type === 'gasto' ? '' : 'none';
+    if (bg) bg.style.display = type === 'cuenta_banco' ? '' : 'none';
+    if (dirg) dirg.style.display = type === 'prestamo' ? '' : 'none';
+    if (cg) cg.style.display = type === 'cuenta_banco' ? 'none' : '';
+    if (tg) tg.style.display = type === 'cuenta_banco' ? 'none' : '';
+    if (ml) {
+      ml.textContent = type === 'inversion' ? 'Capital inicial'
+        : type === 'cuenta_banco' ? 'Saldo inicial'
+        : 'Monto';
+    }
     this.updateDateFields(type);
   }
 
@@ -657,7 +704,8 @@ export class ItemForm {
       });
     }
 
-    const montoUser = (type === 'suscripcion' || type === 'gasto' || type === 'ahorro')
+    const montoUser = (type === 'suscripcion' || type === 'gasto' || type === 'ahorro'
+      || type === 'inversion' || type === 'cuenta_banco' || type === 'prestamo')
       ? parseFloat(this.body.querySelector('#f-monto').value) || 0
       : 0;
     const monto = (type === 'gasto' && childrenData.length > 0)
@@ -726,6 +774,32 @@ export class ItemForm {
       meta: type === 'ahorro' ? parseFloat(this.body.querySelector('#f-meta').value) || 0 : 0,
       acumulado: type === 'ahorro' ? parseFloat(this.body.querySelector('#f-acumulado').value) || 0 : 0,
     };
+
+    if (!this.currentId && (type === 'inversion' || type === 'cuenta_banco' || type === 'prestamo')) {
+      try {
+        if (type === 'inversion') {
+          const cuentaIdInv = this.body.querySelector('#f-cuenta-select')?.value || null;
+          const fecha = this.body.querySelector('#f-fecha-inicio').value || todayLocalStr();
+          this.store.crearInversion({ title, content: this.body.querySelector('#f-content').value, tags: this.tags, capitalInicial: montoUser, fechaInicio: fecha, cuentaId: cuentaIdInv });
+        } else if (type === 'cuenta_banco') {
+          const banco = this.body.querySelector('#f-banco').value.trim();
+          this.store.crearCuenta({ title, banco, saldoInicial: montoUser });
+        } else {
+          const direccion = this.body.querySelector('#f-direccion').value || 'por_cobrar';
+          const cuentaIdPre = this.body.querySelector('#f-cuenta-select')?.value || null;
+          const fecha = this.body.querySelector('#f-fecha-inicio').value || todayLocalStr();
+          this.store.crearPrestamo({ title, content: this.body.querySelector('#f-content').value, tags: this.tags, direccion, monto: montoUser, fechaInicio: fecha, cuentaId: cuentaIdPre });
+        }
+      } catch (error) {
+        const mensaje = error?.message || 'No se pudo guardar';
+        alert(mensaje);
+        logEvent(`No se pudo guardar: ${mensaje}`, 'error', 'item-form-error');
+        return;
+      }
+      this.close();
+      if (this.onSave) this.onSave();
+      return;
+    }
 
     try {
       if (this.currentId) {

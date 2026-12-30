@@ -1,6 +1,6 @@
 # UniTrack — pendientes y plan de trabajo
 
-Actualizado: 2026-12-30. Base del plan: `e7146b9 feat(ui): pantalla de carga inicial y ocultar botón de captura rápida`; últimos commits: `2c70a95` (tags), `6330176` (carga diferida), `e745729` (archivo), `2364e74` (inversiones). Estado: los puntos 1-6 están implementados y publicados (punto 5, cuentas de banco, en `5614a83`; punto 6, préstamo simple, en `64fc2ba`); el loader se sustituyó por una línea bajo el nav.
+Actualizado: 2026-12-30 (alta genérica de inversión/cuenta/préstamo desde el formulario `+`). Base del plan: `e7146b9 feat(ui): pantalla de carga inicial y ocultar botón de captura rápida`; últimos commits: `2c70a95` (tags), `6330176` (carga diferida), `e745729` (archivo), `2364e74` (inversiones). Estado: los puntos 1-6 están implementados y publicados (punto 5, cuentas de banco, en `5614a83`; punto 6, préstamo simple, en `64fc2ba`); el loader se sustituyó por una línea bajo el nav.
 
 Este archivo conserva el análisis y las decisiones propuestas para no depender del historial de la conversación. Cuando se implemente un punto, mover el resultado a `AGENTS.md` y marcar aquí lo que siga pendiente.
 
@@ -222,3 +222,5 @@ Solicitud: capturar productos por cantidad + costo total (ej. 50 g / 1.5 kg por 
 ## Pendiente: alarmas con sonido (2026-12-30)
 
 Requerimiento del usuario: alertas a ciertas horas con alarmas programables y un sonido que el usuario proporcionará para incluirlo en el proyecto. Sin análisis ni implementación aún.
+
+- 2026-12-30: paso 2 del formulario `+`: `TIPOS_FORM` incluye `inversion`, `cuenta_banco` y `prestamo`; el alta usa adaptadores a `Store.crearInversion/crearCuenta/crearPrestamo`, con campos condicionales (banco, dirección, cuenta opcional, etiqueta de monto y fecha). Edición de estos tipos sigue en el detalle de Finanzas.
